@@ -1,0 +1,71 @@
+[package]
+name = "precision-journal"
+description = "The journal of attributed changes: durable entries, the index of entity files, materialization, recovery, undo and the checkpoint ledger"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# Consults a cut-point hook at the named points of a transaction, for the recovery tests.
+fault-injection = ["dep:precision-cut-points"]
+# Test fixtures for stored catalogue inspection and injected native publication inputs.
+test-support = []
+# Enables the ignored file-backed catalogue residency witness.
+native-storage-measurements = ["precision-store-redb/native-storage-measurements"]
+
+[dependencies]
+base16ct.workspace = true
+bon.workspace = true
+getrandom.workspace = true
+justjson.workspace = true
+petgraph.workspace = true
+precision-attribution.workspace = true
+precision-binary-model.workspace = true
+precision-bounded-text.workspace = true
+precision-claims.workspace = true
+precision-clock.workspace = true
+precision-cut-points = { workspace = true, optional = true }
+precision-decimal-integer.workspace = true
+precision-decoder.workspace = true
+precision-error-cause.workspace = true
+precision-journal-model.workspace = true
+precision-loader.workspace = true
+precision-msvc.workspace = true
+precision-pass-host.workspace = true
+precision-project-format.workspace = true
+precision-reproducibility.workspace = true
+precision-resource-bounds.workspace = true
+precision-store.workspace = true
+precision-static-analysis.workspace = true
+precision-types.workspace = true
+precision-wire-model.workspace = true
+precision-wire-model-derive.workspace = true
+semver.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+strum.workspace = true
+thiserror.workspace = true
+triomphe.workspace = true
+unsize.workspace = true
+tracing.workspace = true
+zerocopy.workspace = true
+
+[dev-dependencies]
+precision-journal = { path = ".", features = ["test-support"] }
+allocation-counter.workspace = true
+precision-abi.workspace = true
+precision-decoder-iced-x86.workspace = true
+precision-fixtures.workspace = true
+precision-loader-object.workspace = true
+precision-cut-points.workspace = true
+precision-store-redb = { workspace = true, features = ["fault-injection"] }
+precision-version-control.workspace = true
+proptest.workspace = true
+tempfile.workspace = true
+tracing-subscriber.workspace = true

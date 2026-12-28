@@ -1,0 +1,36 @@
+{
+  "productVersion": "0.0.21",
+  "formatVersion": "0.0.3",
+  "schemaVersion": "0.0.3",
+  "generationSourceManifestSha256": "f44892029982da66bc223f4452ee7e0b2cd138c9bd841094240ba42768f27a18",
+  "binaryBuildIdentity": "Unavailable:AbsentInput",
+  "binarySha256": "a192a4938576f0fd67a66da4669df7d02fcdadf6fd39d73111bcc77e63ee6a02",
+  "inputSha256": "d1e901dbb7312f758e92d0faa47d25b7ddd0bcce57dc1425bfea89126f53552e",
+  "entryPoint": "4200608",
+  "claimIds": [
+    "75cb8f3c0a6055482002245a6704ea22997a09a853c2507db9e7dd67aa332502",
+    "829865a430e9b41c22a86efb0f4c1c92c8e7ccf0946beaee100d0b5f73cca88f"
+  ],
+  "operations": [
+    "load input",
+    "rename entry to historical_entry",
+    "rename entry to historical_entry_changed"
+  ],
+  "files": [
+    {
+      "name": "entity.jsonl",
+      "sha256": "ce345260192f2cba8bdb22a8c437c7cfcc34fcb2653ec8f0859b98d43e75e929",
+      "bytes": 1011
+    },
+    {
+      "name": "manifest.json",
+      "sha256": "d149719f53e1334d9cd45056fcd8aeef54016be397625f4ba8d495287c6090a5",
+      "bytes": 883
+    },
+    {
+      "name": "state.redb",
+      "sha256": "ad75d8ebab8041fbda6f8907d3f29406aa795f7cf21f045befe4e61007dcddf2",
+      "bytes": 118784
+    }
+  ]
+}

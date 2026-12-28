@@ -1,0 +1,39 @@
+{
+  "emptyTables": [
+    "merge-reviews"
+  ],
+  "files": [
+    {
+      "bytes": 581632,
+      "name": "state.redb",
+      "sha256": "ee1f8da44f4b283a0181d5dea5cc399050d68ac28dc58a1659e5e6678ed0dcf9"
+    },
+    {
+      "bytes": 1277,
+      "name": "manifest.json",
+      "sha256": "439d0966502e9baeb3b8d6aa8830eaddc0b622a912ed0a6b165abf32db6bc7cf"
+    },
+    {
+      "bytes": 3484,
+      "name": "entity.jsonl",
+      "sha256": "f5d09019ecb910cf13f3390f2af7f129399ffa504b741db620be67a0a8f92608"
+    }
+  ],
+  "formatVersion": "0.0.4",
+  "populatedTables": [
+    "journal",
+    "entities",
+    "conflicts",
+    "derived-cache-results",
+    "derived-cache-generations",
+    "derived-cache-revisions",
+    "manifest",
+    "checkpoints",
+    "state",
+    "derived-catalog",
+    "derived-attestations"
+  ],
+  "productVersion": "0.0.23",
+  "schemaVersion": "0.0.4",
+  "writerSourceManifestSha256": "88cbcf7b9161fe83f45d627d578b336506f0d411a98c8c086642c986517582e0"
+}

@@ -1,0 +1,46 @@
+[package]
+name = "precision-project"
+description = "The project coordinator: opening with the single-writer outcome, recovery across the journal, the tree and the branch tip, and the checkpoint policy"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# Consults a cut-point hook at the named points of a transaction and of a checkpoint, for the recovery tests.
+fault-injection = ["dep:precision-cut-points", "precision-journal/fault-injection"]
+
+[dependencies]
+bon.workspace = true
+precision-attribution.workspace = true
+precision-binary-model.workspace = true
+precision-bounded-text.workspace = true
+precision-claims.workspace = true
+precision-clock.workspace = true
+precision-cut-points = { workspace = true, optional = true }
+precision-error-cause.workspace = true
+precision-journal.workspace = true
+precision-pass-host.workspace = true
+precision-project-format.workspace = true
+precision-resource-bounds.workspace = true
+precision-store.workspace = true
+precision-version-control.workspace = true
+precision-wire-model.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+criterion.workspace = true
+precision-cut-points.workspace = true
+precision-journal = { workspace = true, features = ["fault-injection"] }
+precision-store-redb = { workspace = true, features = ["fault-injection"] }
+precision-version-control-gix = { workspace = true, features = ["fault-injection"] }
+serde_json.workspace = true
+tempfile.workspace = true
+
+[[bench]]
+name = "project"
+harness = false
