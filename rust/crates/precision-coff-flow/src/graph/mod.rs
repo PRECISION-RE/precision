@@ -1,0 +1,27 @@
+mod coff_byte_map_bound;
+mod coff_cross_root_entry;
+mod coff_field_destination;
+mod coff_flow_edge;
+mod coff_flow_edge_kind;
+mod coff_flow_exit;
+mod coff_flow_exit_destination;
+mod coff_flow_instruction;
+mod coff_relocated_field;
+mod coff_rooted_byte_map;
+mod coff_rooted_flow;
+mod coff_rooted_table;
+mod coff_table_bound;
+
+pub use coff_byte_map_bound::CoffByteMapBound;
+pub use coff_cross_root_entry::CoffCrossRootEntry;
+pub use coff_field_destination::CoffFieldDestination;
+pub use coff_flow_edge::CoffFlowEdge;
+pub use coff_flow_edge_kind::CoffFlowEdgeKind;
+pub use coff_flow_exit::CoffFlowExit;
+pub use coff_flow_exit_destination::CoffFlowExitDestination;
+pub use coff_flow_instruction::CoffFlowInstruction;
+pub use coff_relocated_field::CoffRelocatedField;
+pub use coff_rooted_byte_map::CoffRootedByteMap;
+pub use coff_rooted_flow::CoffRootedFlow;
+pub use coff_rooted_table::CoffRootedTable;
+pub use coff_table_bound::CoffTableBound;

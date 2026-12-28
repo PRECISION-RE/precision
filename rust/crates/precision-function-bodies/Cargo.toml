@@ -1,0 +1,23 @@
+[package]
+name = "precision-function-bodies"
+description = "Complete borrowed function-body backing and content witnesses"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+bon.workspace = true
+precision-binary-model.workspace = true
+precision-claims.workspace = true
+precision-pass-host.workspace = true
+precision-resource-bounds.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+precision-fixtures.workspace = true

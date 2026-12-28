@@ -1,0 +1,26 @@
+[package]
+name = "precision-codeview-coff"
+description = "Original embedded CodeView and COFF source relations"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+bon.workspace = true
+ms-codeview.workspace = true
+object.workspace = true
+precision-binary-model.workspace = true
+precision-codeview.workspace = true
+precision-function-bodies.workspace = true
+precision-coff.workspace = true
+precision-pass-host.workspace = true
+precision-resource-bounds.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+precision-fixtures.workspace = true

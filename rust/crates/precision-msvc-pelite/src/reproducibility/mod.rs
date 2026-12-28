@@ -1,0 +1,3 @@
+mod attested_pelite_msvc_metadata;
+
+pub use attested_pelite_msvc_metadata::AttestedPeliteMsvcMetadata;

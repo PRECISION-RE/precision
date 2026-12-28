@@ -1,0 +1,20 @@
+[package]
+name = "precision-cpp"
+description = "Shared C++ metadata evidence and reconstruction types"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+bon.workspace = true
+precision-binary-model.workspace = true
+precision-bounded-text.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

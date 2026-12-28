@@ -1,0 +1,20 @@
+mod coff_funcinfo;
+mod constants;
+mod funcinfo_target;
+mod handler_record;
+mod header;
+mod maps;
+mod recovery;
+mod throws;
+mod try_record;
+mod unwind_record;
+
+pub use crate::error::{FuncInfoCount, FuncInfoError, FuncInfoWalkError};
+pub use coff_funcinfo::funcinfo_code_targets;
+pub use funcinfo_target::FuncInfoTarget;
+pub(crate) use handler_record::HandlerRecord;
+pub(crate) use header::recognizes;
+pub use recovery::recover_exception_function;
+pub use throws::recover_throw_information;
+pub(crate) use try_record::TryRecord;
+pub(crate) use unwind_record::UnwindRecord;

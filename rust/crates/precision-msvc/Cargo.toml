@@ -1,0 +1,31 @@
+[package]
+name = "precision-msvc"
+description = "Shared bounded MSVC metadata provider and recovery evidence"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+precision-reproducibility.workspace = true
+bon.workspace = true
+precision-binary-model.workspace = true
+precision-bounded-text.workspace = true
+precision-cpp.workspace = true
+precision-decoder.workspace = true
+precision-loader.workspace = true
+precision-pass-host.workspace = true
+precision-resource-bounds.workspace = true
+precision-decimal-integer.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+precision-decoder-iced-x86.workspace = true
+precision-fixtures.workspace = true
+precision-loader-object.workspace = true
+serde_json.workspace = true

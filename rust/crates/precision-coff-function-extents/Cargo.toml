@@ -1,0 +1,30 @@
+[package]
+name = "precision-coff-function-extents"
+description = "Qualified original COFF function extents with object witnesses and bounded attribution"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+bon.workspace = true
+object.workspace = true
+precision-binary-model.workspace = true
+precision-claims.workspace = true
+precision-coff.workspace = true
+precision-codeview-coff.workspace = true
+precision-coff-flow.workspace = true
+precision-decoder.workspace = true
+precision-msvc.workspace = true
+precision-msvc-pelite.workspace = true
+precision-pass-host.workspace = true
+precision-resource-bounds.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+precision-decoder-iced-x86.workspace = true
+precision-fixtures.workspace = true

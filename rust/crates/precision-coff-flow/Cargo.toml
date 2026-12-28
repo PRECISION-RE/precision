@@ -1,0 +1,25 @@
+[package]
+name = "precision-coff-flow"
+description = "Bounded rooted control flow over original COFF section coordinates"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+bon.workspace = true
+object.workspace = true
+precision-binary-model.workspace = true
+precision-coff.workspace = true
+precision-decoder.workspace = true
+precision-pass-host.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+precision-decoder-iced-x86.workspace = true
+precision-fixtures.workspace = true
+precision-resource-bounds.workspace = true
