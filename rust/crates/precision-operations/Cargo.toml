@@ -1,0 +1,64 @@
+[package]
+name = "precision-operations"
+description = "Domain operations over attributed project state, retained claims and static analysis"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+getrandom.workspace = true
+tracing.workspace = true
+lru.workspace = true
+precision-reproducibility.workspace = true
+bon.workspace = true
+precision-attribution.workspace = true
+precision-binary-model.workspace = true
+precision-bounded-text.workspace = true
+precision-claims.workspace = true
+precision-decoder.workspace = true
+precision-disassembly.workspace = true
+precision-error-cause.workspace = true
+precision-function-bodies.workspace = true
+precision-journal.workspace = true
+precision-loader.workspace = true
+precision-msvc.workspace = true
+precision-pass-host.workspace = true
+precision-project.workspace = true
+precision-project-format.workspace = true
+precision-resource-bounds.workspace = true
+precision-store.workspace = true
+precision-static-analysis.workspace = true
+precision-version-control.workspace = true
+precision-wire-model.workspace = true
+precision-decimal-integer.workspace = true
+regex-automata.workspace = true
+regex-cursor.workspace = true
+regex-syntax.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+serde_path_to_error.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+allocation-counter.workspace = true
+proptest.workspace = true
+tracing-subscriber.workspace = true
+precision-journal = { workspace = true, features = ["test-support"] }
+precision-project = { workspace = true, features = ["fault-injection"] }
+precision-msvc-pelite.workspace = true
+precision-abi.workspace = true
+precision-clock.workspace = true
+precision-cpp.workspace = true
+precision-decoder-iced-x86.workspace = true
+precision-decoder-yaxpeax-x86.workspace = true
+precision-fixtures.workspace = true
+precision-loader-object.workspace = true
+precision-store-redb.workspace = true
+precision-types.workspace = true
+precision-version-control-gix.workspace = true
+tempfile.workspace = true
