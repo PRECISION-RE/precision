@@ -1,0 +1,41 @@
+/// Public response to an internal server failure.
+pub(super) const INTERNAL_ERROR_MESSAGE: &str = "internal server error";
+
+/// Full protobuf name of the refusal message a refused store request carries as its error detail.
+pub(crate) const STORE_LAYOUT_DETAIL_TYPE: &str = "precision.store.v1.StoreLayoutRefusal";
+
+/// Full protobuf name of the message that carries the remedy of a refusal as its error detail.
+pub(crate) const REMEDY_DETAIL_TYPE: &str = "precision.operation.v1.RefusalRemedy";
+
+/// What a caller does with a page token that no longer continues its listing.
+pub(crate) const PAGE_TOKEN_REMEDY: &str = "read the first page again";
+
+/// The diagnostic carries both exact identities. Only the local writer can remove the failed row.
+pub(super) const REPORT_DAMAGED_REMEDY: &str = "close the project daemon and run precision --mode direct \
+discard-report --publication <report> --content <content> with the two identities above, then run \
+analyze-static --view summary with the same input, entry points, minimum string length and resource settings";
+
+/// What a caller does when no stored report answers its query.
+pub(super) const REPORT_MISSING_REMEDY: &str = "run analyze-static with the summary view and the same input, \
+entry points, minimum string length and resource settings, then ask again";
+
+/// Where a caller looks when no function holds its address.
+pub(super) const NO_FUNCTION_REMEDY: &str = "disassemble-range shows the bytes at an address";
+
+/// A validation diagnostic may quote untrusted input.
+pub(super) const INVALID_REQUEST_REMEDY: &str =
+    "check the input fields against the operation schema and correct the reported violations";
+
+/// Advice about a durable command, whether or not a later command was attempted.
+pub(super) const UNWRITTEN_REMEDY: &str =
+    "This command is recorded. Do not repeat it. The next change writes the pending entry first.";
+pub(super) const PENDING_ENTRY_REMEDY: &str =
+    "This command was not recorded. Resolve the earlier file change before submitting it again.";
+pub(super) const NOT_MATERIALIZED_REMEDY: &str =
+    "The next change writes the pending entry first. Check the project status before continuing.";
+
+/// Advice about the file itself, independent of whether the journal recorded a command.
+pub(super) const HELD_OPEN_REMEDY: &str = "Close the program that holds the file open.";
+pub(super) const READ_ONLY_REMEDY: &str = "Check the read-only attribute of the file.";
+pub(super) const FILE_DENIED_REMEDY: &str =
+    "Check the access rights of this account on the file and its directory.";

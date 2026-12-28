@@ -1,0 +1,1192 @@
+use std::error::Error;
+use std::io;
+
+use connectrpc::{ConnectError, ErrorCode};
+use precision_journal::JournalError;
+use precision_operations::OperationError;
+use precision_operations::constants::LOAD_PASS_NAME;
+use precision_pass_host::{PassFailure, PassFailureKind, PassStop};
+use precision_project::ProjectError;
+use precision_project_format::FileChangeRefusal;
+
+use super::constants::{
+    FILE_DENIED_REMEDY, HELD_OPEN_REMEDY, INTERNAL_ERROR_MESSAGE, NO_FUNCTION_REMEDY,
+    NOT_MATERIALIZED_REMEDY, PENDING_ENTRY_REMEDY, READ_ONLY_REMEDY, REPORT_DAMAGED_REMEDY,
+    REPORT_MISSING_REMEDY, UNWRITTEN_REMEDY,
+};
+use super::error_diagnostic::ErrorDiagnostic;
+use super::refusal_detail::{with_remedies, with_remedy};
+
+/// The Connect error code of each typed outcome of the operations.
+///
+/// Exhaustive operation mapping requires a code for every typed outcome.
+#[derive(Debug, Clone, Copy)]
+pub struct ErrorCodes;
+
+impl ErrorCodes {
+    /// Maximum token length of the canonical Connect error-code vocabulary.
+    pub(crate) fn maximum_code_bytes() -> u64 {
+        ErrorCode::FailedPrecondition.as_str().len() as u64
+    }
+
+    /// Maps an operation failure, retaining its typed cause locally.
+    ///
+    /// Internal failures are logged in full and carry a generic public message.
+    #[must_use]
+    pub fn of(error: OperationError) -> ConnectError {
+        let code = Self::code(&error);
+        let remedy = match &error {
+            OperationError::Query(precision_operations::QueryError::ReportMissing { .. }) => {
+                Some(REPORT_MISSING_REMEDY)
+            }
+            OperationError::Query(precision_operations::QueryError::NoFunction { .. }) => {
+                Some(NO_FUNCTION_REMEDY)
+            }
+            _ if Self::damaged_report(&error).is_some() => Some(REPORT_DAMAGED_REMEDY),
+            _ if code == ErrorCode::FailedPrecondition => Self::journal_remedy(&error),
+            _ => None,
+        };
+        let file = Self::file_remedy(&error);
+        let refusal = ConnectError::new(code, Self::public_message(&error)).with_source(error);
+        match (remedy, file) {
+            (Some(command), Some(action)) => with_remedies(refusal, &[command, action]),
+            (Some(action), None) | (None, Some(action)) => with_remedy(refusal, action),
+            (None, None) => refusal,
+        }
+    }
+
+    /// Public operation diagnostic with full private logging for internal failures.
+    pub(crate) fn public_message(error: &OperationError) -> String {
+        Self::public_diagnostic(error).to_string()
+    }
+
+    /// Public diagnostic stream with full private logging for internal failures.
+    pub(crate) fn public_diagnostic(error: &OperationError) -> ErrorDiagnostic<'_> {
+        if Self::code(error) == ErrorCode::Internal {
+            tracing::error!(
+                cause = %ErrorDiagnostic::Chain(error),
+                error = ?error,
+                "API request failed internally"
+            );
+        }
+        Self::diagnostic(error)
+    }
+
+    /// Exact public diagnostic stream without copying the message or logging private causes.
+    pub(crate) fn diagnostic(error: &OperationError) -> ErrorDiagnostic<'_> {
+        if let Some(report) = Self::damaged_report(error) {
+            ErrorDiagnostic::StoredReport(report)
+        } else if Self::code(error) == ErrorCode::Internal {
+            ErrorDiagnostic::GenericInternal
+        } else {
+            ErrorDiagnostic::Chain(error)
+        }
+    }
+
+    /// Logs an internal failure and retains its typed cause outside the wire message.
+    pub(crate) fn internal(error: impl Error + Send + Sync + 'static) -> ConnectError {
+        tracing::error!(
+            cause = %ErrorDiagnostic::Chain(&error),
+            error = ?error,
+            "API request failed internally"
+        );
+        ConnectError::new(ErrorCode::Internal, INTERNAL_ERROR_MESSAGE).with_source(error)
+    }
+
+    /// The Connect code of an operation error.
+    #[must_use]
+    pub fn code(error: &OperationError) -> ErrorCode {
+        if Self::file_remedy(error).is_some() || Self::damaged_report(error).is_some() {
+            return ErrorCode::FailedPrecondition;
+        }
+        match error {
+            OperationError::RequestScope(source) => match source {
+                precision_resource_bounds::RootResourceScopeError::Resource(cause) => {
+                    Self::resource_run_code(cause)
+                }
+                precision_resource_bounds::RootResourceScopeError::LayoutOverflow
+                | precision_resource_bounds::RootResourceScopeError::FrameReleaseExceedsReservation { .. }
+                | precision_resource_bounds::RootResourceScopeError::Allocation(_) => ErrorCode::Internal,
+            },
+            OperationError::InvocationSession(cause) => match cause {
+                precision_operations::InvocationSessionError::Stale { .. } => ErrorCode::Aborted,
+                precision_operations::InvocationSessionError::RevisionOverflow { .. } => {
+                    ErrorCode::ResourceExhausted
+                }
+                precision_operations::InvocationSessionError::Entropy(_) => ErrorCode::Internal,
+            },
+            OperationError::NativeProducer(source) => Self::native_code(source),
+            OperationError::Query(source) => match source {
+                precision_operations::QueryError::ReportMissing { .. }
+                | precision_operations::QueryError::ReportUnavailable(_) => {
+                    ErrorCode::FailedPrecondition
+                }
+                precision_operations::QueryError::HeldWithoutReport => ErrorCode::Internal,
+                precision_operations::QueryError::OffsetUnmapped { .. } => {
+                    ErrorCode::InvalidArgument
+                }
+                precision_operations::QueryError::AddressOutsideImage { .. }
+                | precision_operations::QueryError::AddressWithoutFileBytes { .. }
+                | precision_operations::QueryError::NoFunction { .. }
+                | precision_operations::QueryError::FunctionWithoutFileBytes { .. }
+                | precision_operations::QueryError::RangeWithoutFileBytes { .. } => {
+                    ErrorCode::NotFound
+                }
+                precision_operations::QueryError::TimeBudget { .. } => ErrorCode::DeadlineExceeded,
+                precision_operations::QueryError::Pattern(refused) => match refused {
+                    precision_operations::PatternError::Syntax(_)
+                    | precision_operations::PatternError::Build(_)
+                    | precision_operations::PatternError::Simulation(_) => ErrorCode::InvalidArgument,
+                    precision_operations::PatternError::TooDeep { .. }
+                    | precision_operations::PatternError::TooLarge { .. } => {
+                        ErrorCode::ResourceExhausted
+                    }
+                },
+            },
+            OperationError::ResourceAdmission(source) => Self::resource_run_code(source),
+            OperationError::PolicyRequiresHuman | OperationError::ConflictRequiresHuman => {
+                ErrorCode::PermissionDenied
+            }
+            OperationError::ConflictRevisionChanged { .. }
+            | OperationError::SelectionStale { .. } => ErrorCode::Aborted,
+            OperationError::InputNotLoaded { .. } | OperationError::Section(_) => {
+                ErrorCode::NotFound
+            }
+            OperationError::InputFileChanged { .. }
+            | OperationError::InputNotAnalysed { .. }
+            | OperationError::NothingToUndo
+            | OperationError::NothingToRedo
+            | OperationError::NotUndoable { .. }
+            | OperationError::AlreadyUndone { .. }
+            | OperationError::NotRedoable { .. } => ErrorCode::FailedPrecondition,
+            OperationError::InputUnreadable { source, .. } => Self::input_io_code(source),
+            OperationError::AddressRequired { .. }
+            | OperationError::LoadedImageIdentity { .. }
+            | OperationError::PathNotText { .. }
+            | OperationError::Load(_)
+            | OperationError::Sweep(_)
+            | OperationError::Text(_)
+            | OperationError::Claim(_)
+            | OperationError::ConflictResolutionChoice(_) => ErrorCode::InvalidArgument,
+            OperationError::Bound(_)
+            | OperationError::EntityFile(precision_project_format::EntityFileError::Bound(_)) => {
+                ErrorCode::ResourceExhausted
+            }
+            OperationError::Pass(failure) => Self::pass_code(failure),
+            OperationError::Journal(journal) => Self::journal_code(journal),
+            OperationError::Project(project) => match project.as_ref() {
+                ProjectError::Journal(journal) => Self::journal_code(journal),
+                _ => ErrorCode::Internal,
+            },
+            OperationError::State { .. }
+            | OperationError::StateMalformed { .. }
+            | OperationError::Tokens(_)
+            | OperationError::EntityFile(_)
+            | OperationError::VersionControl(_)
+            | OperationError::ConflictReviewRecord(_)
+            | OperationError::SelectionEmission(_) => ErrorCode::Internal,
+        }
+    }
+
+    /// A read of an existing result failed. A producer error while encoding a new one has no repair target.
+    fn damaged_report(error: &OperationError) -> Option<&(dyn Error + 'static)> {
+        let start: &(dyn Error + 'static) = error;
+        std::iter::successors(Some(start), |&cause| cause.source()).find(|cause| {
+            matches!(
+                cause.downcast_ref::<precision_operations::StaticCacheError>(),
+                Some(precision_operations::StaticCacheError::StoredPayload { .. })
+            ) || matches!(
+                cause.downcast_ref::<precision_journal::CacheError>(),
+                Some(precision_journal::CacheError::ContentMismatch { .. })
+            )
+        })
+    }
+
+    /// Give the outcome of the outer command before advice about the file that stopped it.
+    fn journal_remedy(error: &(dyn Error + 'static)) -> Option<&'static str> {
+        std::iter::successors(Some(error), |&cause| cause.source())
+            .filter_map(|cause| cause.downcast_ref::<JournalError>())
+            .find_map(|journal| match journal {
+                JournalError::Unwritten { .. } => Some(UNWRITTEN_REMEDY),
+                JournalError::PendingEntry { .. } => Some(PENDING_ENTRY_REMEDY),
+                JournalError::NotMaterialized { .. } => Some(NOT_MATERIALIZED_REMEDY),
+                _ => None,
+            })
+    }
+
+    /// The public refusal names the file. The advice has no part taken from its path.
+    fn file_remedy(error: &(dyn Error + 'static)) -> Option<&'static str> {
+        std::iter::successors(Some(error), |&cause| cause.source())
+            .filter_map(|cause| cause.downcast_ref::<io::Error>())
+            .find_map(FileChangeRefusal::carried_by)
+            .map(|refusal| match refusal {
+                FileChangeRefusal::HeldOpen { .. } => HELD_OPEN_REMEDY,
+                FileChangeRefusal::ReadOnly { .. } => READ_ONLY_REMEDY,
+                FileChangeRefusal::Denied { .. } => FILE_DENIED_REMEDY,
+            })
+    }
+
+    fn native_code(error: &precision_operations::NativeProducerError) -> ErrorCode {
+        use precision_operations::NativeProducerError;
+        let mut cause: Option<&dyn Error> = Some(error);
+        while let Some(source) = cause {
+            if source
+                .downcast_ref::<precision_resource_bounds::ResourceBoundError>()
+                .is_some()
+            {
+                return ErrorCode::ResourceExhausted;
+            }
+            cause = source.source();
+        }
+        match error {
+            NativeProducerError::ResponseMeasurement(cause) => cause
+                .downcast_ref::<super::NativeResponseMeasurementError>()
+                .map(super::NativeResponseMeasurementError::code)
+                .or_else(|| cause.downcast_ref::<ConnectError>().map(|cause| cause.code))
+                .unwrap_or(ErrorCode::Internal),
+            NativeProducerError::PrepaidText(cause) => match cause {
+                precision_resource_bounds::ResourceTextError::Resource(cause) => {
+                    Self::resource_run_code(cause)
+                }
+                precision_resource_bounds::ResourceTextError::Allocation(_) => {
+                    ErrorCode::ResourceExhausted
+                }
+                precision_resource_bounds::ResourceTextError::OwnerMismatch => ErrorCode::Internal,
+            },
+            NativeProducerError::RecipeAllocation(_)
+            | NativeProducerError::HeldAboveRetentionBound { .. } => ErrorCode::ResourceExhausted,
+            NativeProducerError::HumanSelectionRequired => ErrorCode::PermissionDenied,
+            NativeProducerError::Selection(_)
+            | NativeProducerError::Claim(_)
+            | NativeProducerError::Producer(_) => ErrorCode::InvalidArgument,
+            NativeProducerError::UnavailableProducer { .. }
+            | NativeProducerError::ProducerChanged { .. }
+            | NativeProducerError::RecipeChanged { .. }
+            | NativeProducerError::Preparation(_)
+            | NativeProducerError::PreparedIdentityChanged { .. }
+            | NativeProducerError::Attestation(_)
+            | NativeProducerError::Dependency(_)
+            | NativeProducerError::RepeatedState { .. } => ErrorCode::FailedPrecondition,
+            NativeProducerError::Coordination(source)
+            | NativeProducerError::Qualification(
+                precision_static_analysis::NativeQualificationError::Pass(source),
+            ) => Self::stop_code(source),
+            NativeProducerError::Certificate(precision_journal::DerivedError::Graph(source)) => {
+                Self::stop_code(source)
+            }
+            NativeProducerError::DiagnosticFormat(_)
+            | NativeProducerError::Identity(_)
+            | NativeProducerError::Record(_)
+            | NativeProducerError::ListingEmission(_)
+            | NativeProducerError::Qualification(_)
+            | NativeProducerError::Certificate(_)
+            | NativeProducerError::UnacceptedInput
+            | NativeProducerError::MissingPreparation => ErrorCode::Internal,
+        }
+    }
+
+    fn stop_code(stop: &PassStop) -> ErrorCode {
+        match stop {
+            PassStop::DeadlineReached => ErrorCode::DeadlineExceeded,
+            PassStop::Bound(_) => ErrorCode::ResourceExhausted,
+            PassStop::ResourceAdmission(cause) => Self::resource_run_code(cause),
+            PassStop::Failed(source) => {
+                Self::hosted_source_code(source.as_ref()).unwrap_or(ErrorCode::Internal)
+            }
+        }
+    }
+
+    fn pass_code(failure: &PassFailure) -> ErrorCode {
+        match failure.kind() {
+            PassFailureKind::NotAdmitted(_) => ErrorCode::FailedPrecondition,
+            PassFailureKind::Panicked { .. } | PassFailureKind::InFlightRecord(_) => {
+                ErrorCode::Internal
+            }
+            PassFailureKind::BudgetExceeded { .. }
+            | PassFailureKind::Stopped(PassStop::DeadlineReached) => ErrorCode::DeadlineExceeded,
+            PassFailureKind::Stopped(PassStop::Bound(_)) => ErrorCode::ResourceExhausted,
+            PassFailureKind::Stopped(PassStop::ResourceAdmission(cause)) => {
+                Self::resource_run_code(cause)
+            }
+            PassFailureKind::Stopped(PassStop::Failed(source)) => {
+                if let Some(code) = Self::hosted_source_code(source.as_ref()) {
+                    return code;
+                }
+                if failure.identity().name() == LOAD_PASS_NAME {
+                    ErrorCode::InvalidArgument
+                } else {
+                    ErrorCode::Internal
+                }
+            }
+        }
+    }
+
+    fn hosted_source_code(source: &(dyn Error + 'static)) -> Option<ErrorCode> {
+        if let Some(read) = source.downcast_ref::<precision_operations::InputReadError>() {
+            return Some(match read {
+                precision_operations::InputReadError::Read { source, .. } => {
+                    Self::input_io_code(source)
+                }
+                precision_operations::InputReadError::Allocation(_) => ErrorCode::ResourceExhausted,
+                precision_operations::InputReadError::InvalidReadLength { .. } => {
+                    ErrorCode::Internal
+                }
+            });
+        }
+        if let Some(operation) = source.downcast_ref::<OperationError>() {
+            return Some(Self::code(operation));
+        }
+        if let Some(native) = source.downcast_ref::<precision_operations::NativeProducerError>() {
+            return Some(Self::native_code(native));
+        }
+        if let Some(native) = source.downcast_ref::<precision_journal::NativePreparationError>() {
+            return Some(Self::native_preparation_code(native));
+        }
+        if let Some(journal) = source.downcast_ref::<JournalError>() {
+            return Some(Self::journal_code(journal));
+        }
+        match source.downcast_ref::<precision_operations::StaticCacheError>() {
+            Some(precision_operations::StaticCacheError::Native(native)) => {
+                Some(Self::native_preparation_code(native))
+            }
+            Some(precision_operations::StaticCacheError::Journal(journal)) => {
+                Some(Self::journal_code(journal))
+            }
+            _ => None,
+        }
+    }
+
+    fn native_preparation_code(error: &precision_journal::NativePreparationError) -> ErrorCode {
+        use precision_journal::NativePreparationError;
+        match error {
+            NativePreparationError::Attestation(_) | NativePreparationError::RecipeInput { .. } => {
+                ErrorCode::FailedPrecondition
+            }
+            NativePreparationError::Claim(_) | NativePreparationError::Producer(_) => {
+                ErrorCode::InvalidArgument
+            }
+            NativePreparationError::Qualification(
+                precision_static_analysis::NativeQualificationError::Pass(stop),
+            ) => Self::stop_code(stop),
+            NativePreparationError::Qualification(_)
+            | NativePreparationError::Identity(_)
+            | NativePreparationError::Record(_) => ErrorCode::Internal,
+        }
+    }
+
+    fn input_io_code(source: &io::Error) -> ErrorCode {
+        match source.kind() {
+            io::ErrorKind::NotFound => ErrorCode::NotFound,
+            io::ErrorKind::PermissionDenied => ErrorCode::PermissionDenied,
+            _ => ErrorCode::FailedPrecondition,
+        }
+    }
+
+    fn resource_run_code(cause: &precision_resource_bounds::ResourceRunError) -> ErrorCode {
+        use precision_resource_bounds::{ResourceBound, ResourceRunError};
+        match cause {
+            ResourceRunError::Stopped {
+                bound: ResourceBound::PassTimeBudget,
+            } => ErrorCode::DeadlineExceeded,
+            ResourceRunError::Resource(_) | ResourceRunError::Stopped { .. } => {
+                ErrorCode::ResourceExhausted
+            }
+            ResourceRunError::Undeclared { .. }
+            | ResourceRunError::IdentityRequired { .. }
+            | ResourceRunError::PayloadUnitRequired { .. }
+            | ResourceRunError::TimeBudgetMismatch { .. }
+            | ResourceRunError::DeadlineOriginMismatch
+            | ResourceRunError::MemoryAccountMismatch
+            | ResourceRunError::EntryAccountMismatch => ErrorCode::Internal,
+        }
+    }
+
+    fn journal_code(error: &JournalError) -> ErrorCode {
+        match error {
+            JournalError::Cache(precision_journal::CacheError::Bound(_)) => {
+                ErrorCode::ResourceExhausted
+            }
+            JournalError::EntityFile(precision_project_format::EntityFileError::Bound(_))
+            | JournalError::ManifestRefused(precision_project_format::ManifestError::Bound(_))
+            | JournalError::ConflictFile(precision_project_format::ConflictFileError::File(
+                precision_project_format::RecordFileError::Bound(_),
+            ))
+            | JournalError::PhysicalFileRead {
+                source: precision_project_format::ReadError::Bound(_),
+                ..
+            }
+            | JournalError::Derived(
+                precision_journal::DerivedError::Bound(_)
+                | precision_journal::DerivedError::MetadataPageAllocation { .. }
+                | precision_journal::DerivedError::CatalogPlanAllocation { .. }
+                | precision_journal::DerivedError::SourceScratch(_)
+                | precision_journal::DerivedError::Projection(
+                    precision_wire_model::ProjectionError::Scratch(_),
+                )
+                | precision_journal::DerivedError::IdentitySource(
+                    precision_binary_model::InputIdentitySourceError::Scratch(_)
+                    | precision_binary_model::InputIdentitySourceError::Projection(
+                        precision_wire_model::ProjectionError::Scratch(_),
+                    ),
+                )
+                | precision_journal::DerivedError::DecimalSource(
+                    precision_decimal_integer::DecimalSourceError::Scratch(_)
+                    | precision_decimal_integer::DecimalSourceError::Projection(
+                        precision_wire_model::ProjectionError::Scratch(_),
+                    ),
+                )
+                | precision_journal::DerivedError::NamespaceUnverified { .. }
+                | precision_journal::DerivedError::CatalogOverLimit(_)
+                | precision_journal::DerivedError::ClaimAdmission { .. },
+            )
+            | JournalError::ConflictReviewRecordTooLarge { .. }
+            | JournalError::DecisionClaimTooLarge { .. }
+            | JournalError::ReadCertificateAllocation(_)
+            | JournalError::NativeReturnFactsAllocation(_) => ErrorCode::ResourceExhausted,
+            JournalError::ScopedResolution(source) => match source.as_ref() {
+                precision_claims::ResolutionAdmissionError::Allocation(_) => {
+                    ErrorCode::ResourceExhausted
+                }
+                precision_claims::ResolutionAdmissionError::Stopped(cause) => {
+                    Self::journal_code(cause)
+                }
+                _ => ErrorCode::Internal,
+            },
+            JournalError::Policy(_) => ErrorCode::InvalidArgument,
+            JournalError::ConflictReviewEvidence(source) => match source.as_ref() {
+                precision_claims::ConflictAcknowledgementError::Resolution(_) => {
+                    ErrorCode::InvalidArgument
+                }
+                _ => ErrorCode::Internal,
+            },
+            JournalError::AnalysisViewChanged(_)
+            | JournalError::FamilyGenerationViewChanged(_)
+            | JournalError::ConflictReviewAnalysisChanged { .. }
+            | JournalError::RevertConflict { .. }
+            | JournalError::PreImageDiverged(_)
+            | JournalError::ConflictReviewChanged { .. }
+            | JournalError::Derived(precision_journal::DerivedError::StaleCursor) => {
+                ErrorCode::Aborted
+            }
+            JournalError::NoSuchEntry { .. }
+            | JournalError::UnknownClaim { .. }
+            | JournalError::UnknownConflict { .. }
+            | JournalError::Derived(precision_journal::DerivedError::MissingNamespace { .. }) => {
+                ErrorCode::NotFound
+            }
+            JournalError::Derived(
+                precision_journal::DerivedError::NotPendingDrift { .. }
+                | precision_journal::DerivedError::NotPendingRecovery { .. }
+                | precision_journal::DerivedError::RecoveryCandidateChanged { .. }
+                | precision_journal::DerivedError::RecoveryEvidenceChanged { .. },
+            )
+            | JournalError::Unwritten { .. }
+            | JournalError::PendingEntry { .. }
+            | JournalError::NotMaterialized { .. }
+            | JournalError::Recovery(_)
+            | JournalError::NoDivergence
+            | JournalError::MissingReviewedManifest
+            | JournalError::DivergenceChanged
+            | JournalError::StoreLayoutNotRefused { .. } => ErrorCode::FailedPrecondition,
+            JournalError::ClaimNotOwned { .. }
+            | JournalError::DivergenceChoiceRequiresHuman
+            | JournalError::StoreLayoutLiftRequiresHuman => ErrorCode::PermissionDenied,
+            refusal if refusal.is_store_layout_refusal() => ErrorCode::FailedPrecondition,
+            JournalError::Derived(precision_journal::DerivedError::Graph(source)) => {
+                Self::stop_code(source)
+            }
+            _ => ErrorCode::Internal,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::error::Error;
+
+    use connectrpc::ErrorCode;
+    use precision_binary_model::InputIdentity;
+    use precision_journal::{JournalError, Sequence};
+    use precision_operations::OperationError;
+
+    use super::ErrorCodes;
+    use crate::errors::test_error_log::TestErrorLog;
+
+    #[test]
+    fn request_scope_frame_failure_is_internal_and_keeps_its_cause() {
+        let error = OperationError::from(
+            precision_resource_bounds::RootResourceScopeError::FrameReleaseExceedsReservation {
+                requested: 17,
+            },
+        );
+        assert_eq!(ErrorCodes::code(&error), ErrorCode::Internal);
+        assert!(matches!(
+            error
+                .source()
+                .and_then(|source| source
+                    .downcast_ref::<precision_resource_bounds::RootResourceScopeError>()),
+            Some(
+                precision_resource_bounds::RootResourceScopeError::FrameReleaseExceedsReservation {
+                    requested: 17
+                }
+            )
+        ));
+    }
+
+    #[test]
+    fn source_scratch_refusals_keep_the_resource_code_and_cause() {
+        let refusals = [
+            precision_journal::DerivedError::SourceScratch(precision_wire_model::ScratchRefusal),
+            precision_journal::DerivedError::Projection(
+                precision_wire_model::ProjectionError::Scratch(
+                    precision_wire_model::ScratchRefusal,
+                ),
+            ),
+            precision_journal::DerivedError::IdentitySource(
+                precision_binary_model::InputIdentitySourceError::Scratch(
+                    precision_wire_model::ScratchRefusal,
+                ),
+            ),
+            precision_journal::DerivedError::DecimalSource(
+                precision_decimal_integer::DecimalSourceError::Scratch(
+                    precision_wire_model::ScratchRefusal,
+                ),
+            ),
+            precision_journal::DerivedError::DecimalSource(
+                precision_decimal_integer::DecimalSourceError::Projection(
+                    precision_wire_model::ProjectionError::Scratch(
+                        precision_wire_model::ScratchRefusal,
+                    ),
+                ),
+            ),
+            precision_journal::DerivedError::IdentitySource(
+                precision_binary_model::InputIdentitySourceError::Projection(
+                    precision_wire_model::ProjectionError::Scratch(
+                        precision_wire_model::ScratchRefusal,
+                    ),
+                ),
+            ),
+        ];
+        for refusal in refusals {
+            let operation = OperationError::from(JournalError::Derived(refusal));
+            assert_eq!(ErrorCodes::code(&operation), ErrorCode::ResourceExhausted);
+            let mut source: Option<&dyn Error> = Some(&operation);
+            assert!(
+                std::iter::from_fn(|| {
+                    let current = source?;
+                    source = current.source();
+                    Some(current)
+                })
+                .any(<dyn Error>::is::<precision_wire_model::ScratchRefusal>)
+            );
+        }
+        let protocol = OperationError::from(JournalError::Derived(
+            precision_journal::DerivedError::Projection(
+                precision_wire_model::ProjectionError::ZeroRoot,
+            ),
+        ));
+        assert_eq!(ErrorCodes::code(&protocol), ErrorCode::Internal);
+    }
+
+    #[test]
+    fn certificate_allocations_keep_resource_code_and_allocator_cause() {
+        let allocation = || Vec::<u8>::new().try_reserve_exact(usize::MAX).unwrap_err();
+        let refusals = [
+            JournalError::ReadCertificateAllocation(allocation()),
+            JournalError::ScopedResolution(Box::new(
+                precision_claims::ResolutionAdmissionError::Allocation(allocation()),
+            )),
+        ];
+        for refusal in refusals {
+            let operation = OperationError::from(refusal);
+            assert_eq!(ErrorCodes::code(&operation), ErrorCode::ResourceExhausted);
+            let mut source: Option<&dyn Error> = Some(&operation);
+            assert!(
+                std::iter::from_fn(|| {
+                    let current = source?;
+                    source = current.source();
+                    Some(current)
+                })
+                .any(<dyn Error>::is::<std::collections::TryReserveError>)
+            );
+        }
+    }
+
+    #[test]
+    fn admitted_position_allocations_keep_resource_code_and_allocator_cause() {
+        let allocation = || Vec::<u8>::new().try_reserve_exact(usize::MAX).unwrap_err();
+        let refusals = [
+            precision_journal::DerivedError::MetadataPageAllocation {
+                entries: u64::MAX,
+                source: allocation(),
+            },
+            precision_journal::DerivedError::CatalogPlanAllocation {
+                source: allocation(),
+            },
+        ];
+        for refusal in refusals {
+            let operation = OperationError::from(JournalError::Derived(refusal));
+            assert_eq!(ErrorCodes::code(&operation), ErrorCode::ResourceExhausted);
+            let mut source: Option<&dyn Error> = Some(&operation);
+            assert!(
+                std::iter::from_fn(|| {
+                    let current = source?;
+                    source = current.source();
+                    Some(current)
+                })
+                .any(|cause| cause
+                    .downcast_ref::<std::collections::TryReserveError>()
+                    .is_some())
+            );
+        }
+    }
+
+    #[test]
+    fn candidate_catalog_refusals_have_complete_finite_public_widths() {
+        use precision_journal::{CatalogFigure, CatalogRefusal, DerivedError};
+
+        for (figure, expected_name, expected_bytes) in [
+            (CatalogFigure::Namespaces, "namespaces (N)", 297),
+            (
+                CatalogFigure::ReservedBytes,
+                "output and reserved bytes (W)",
+                312,
+            ),
+            (CatalogFigure::OutputBytes, "output bytes (O)", 299),
+        ] {
+            let refusal = CatalogRefusal {
+                figure,
+                configured_limit: u64::MAX - 1,
+                ceiling: u64::MAX - 1,
+                before: u64::MAX - 1,
+                attempted: u64::MAX,
+            };
+            let operation = OperationError::from(JournalError::Derived(
+                DerivedError::CatalogOverLimit(refusal),
+            ));
+            assert_eq!(ErrorCodes::code(&operation), ErrorCode::ResourceExhausted);
+            let message = ErrorCodes::diagnostic(&operation).to_string();
+            let expected = format!(
+                "the journal failed: derived catalog operation refused: the derived catalogue declines a write that takes its {expected_name} to 18446744073709551615: 18446744073709551614 before, a ceiling of 18446744073709551614 from the configured limit of 18446744073709551614 or the 18446744073709551614 it held"
+            );
+            assert_eq!(message, expected);
+            assert_eq!(message.len(), expected_bytes);
+            let journal = operation
+                .source()
+                .unwrap()
+                .downcast_ref::<JournalError>()
+                .unwrap();
+            let derived = journal
+                .source()
+                .unwrap()
+                .downcast_ref::<DerivedError>()
+                .unwrap();
+            let DerivedError::CatalogOverLimit(actual) = derived else {
+                panic!("expected original catalogue refusal");
+            };
+            assert_eq!(*actual, refusal);
+            assert!(derived.source().is_none());
+            println!("candidate catalogue {figure:?}: public bytes={expected_bytes}");
+        }
+    }
+
+    #[test]
+    fn physical_file_bounds_keep_the_public_code_and_concrete_read_cause() {
+        use precision_project_format::ReadError;
+        use precision_resource_bounds::{ResourceBound, ResourceBoundError};
+
+        let bound = ResourceBoundError::LimitReached {
+            bound: ResourceBound::ProjectFileSize,
+            limit: 3,
+            attempted: 4,
+        };
+        let path = std::path::PathBuf::from("precision/entity.jsonl");
+        let error = JournalError::PhysicalFileRead {
+            path: path.clone(),
+            source: ReadError::Bound(bound),
+        };
+        let response = ErrorCodes::of(OperationError::from(error));
+        assert_eq!(response.code, ErrorCode::ResourceExhausted);
+        let operation = response
+            .source()
+            .unwrap()
+            .downcast_ref::<OperationError>()
+            .unwrap();
+        let journal = operation
+            .source()
+            .unwrap()
+            .downcast_ref::<JournalError>()
+            .unwrap();
+        assert!(
+            matches!(journal, JournalError::PhysicalFileRead { path: found, .. } if found == &path)
+        );
+        let read = journal
+            .source()
+            .unwrap()
+            .downcast_ref::<ReadError>()
+            .unwrap();
+        assert_eq!(
+            read.source().unwrap().downcast_ref::<ResourceBoundError>(),
+            Some(&bound)
+        );
+    }
+
+    #[derive(Debug, bon::Builder)]
+    struct HostedCacheBound {
+        identity: precision_pass_host::PassIdentity,
+        bound: precision_resource_bounds::ResourceBoundError,
+    }
+
+    impl precision_pass_host::Pass for HostedCacheBound {
+        type Output = ();
+
+        fn identity(&self) -> &precision_pass_host::PassIdentity {
+            &self.identity
+        }
+
+        fn run(
+            &self,
+            _: &precision_pass_host::PassContext,
+        ) -> Result<std::ops::ControlFlow<()>, precision_pass_host::PassStop> {
+            Err(precision_pass_host::PassStop::failed(
+                precision_operations::StaticCacheError::Journal(JournalError::Cache(
+                    precision_journal::CacheError::Bound(self.bound),
+                )),
+            ))
+        }
+    }
+
+    #[test]
+    fn hosted_cache_bounds_reach_public_resource_exhaustion_with_walkable_sources() {
+        let host = precision_pass_host::PassHost::builder()
+            .bounds(precision_resource_bounds::ResourceBounds::default())
+            .selection(precision_pass_host::PassSelection::normal())
+            .record(std::sync::Arc::new(
+                precision_pass_host::MemoryInFlightRecord::new(),
+            ))
+            .build();
+        for bound in [
+            precision_resource_bounds::ResourceBoundError::LimitReached {
+                bound: precision_resource_bounds::ResourceBound::DerivedCacheSize,
+                limit: 1,
+                attempted: 2,
+            },
+            precision_resource_bounds::ResourceBoundError::AccountingOverflow {
+                bound: precision_resource_bounds::ResourceBound::PassMemory,
+                current: u64::MAX,
+                additional: 1,
+            },
+        ] {
+            let pass = HostedCacheBound::builder()
+                .identity(
+                    precision_pass_host::PassIdentity::built_in(
+                        precision_static_analysis::RECURSIVE_ANALYSIS_PASS_NAME,
+                    )
+                    .unwrap(),
+                )
+                .bound(bound)
+                .build();
+            let failure = host
+                .run(&pass, precision_pass_host::PassTrigger::Requested)
+                .unwrap_err();
+            let response = ErrorCodes::of(OperationError::Pass(Box::new(failure).into()));
+            assert_eq!(response.code, ErrorCode::ResourceExhausted);
+            let mut cause = response.source();
+            let mut retained = false;
+            while let Some(source) = cause {
+                if let Some(leaf) =
+                    source.downcast_ref::<precision_resource_bounds::ResourceBoundError>()
+                {
+                    assert_eq!(*leaf, bound);
+                    retained = true;
+                }
+                cause = source.source();
+            }
+            assert!(retained);
+        }
+    }
+
+    #[test]
+    fn cache_limits_and_integrity_keep_distinct_codes_and_typed_causes() {
+        use precision_journal::CacheError;
+        use precision_resource_bounds::{ResourceBound, ResourceBoundError};
+        let bound = ResourceBoundError::LimitReached {
+            bound: ResourceBound::DerivedCacheSize,
+            limit: 1,
+            attempted: 2,
+        };
+        for (error, code) in [
+            (
+                JournalError::Cache(CacheError::Bound(bound)),
+                ErrorCode::ResourceExhausted,
+            ),
+            (
+                JournalError::Cache(CacheError::WriteOrderOverflow { current: u64::MAX }),
+                ErrorCode::Internal,
+            ),
+            (
+                JournalError::SequenceKeyEncoding { key: vec![255] },
+                ErrorCode::Internal,
+            ),
+        ] {
+            let response = ErrorCodes::of(OperationError::from(error));
+            assert_eq!(response.code, code);
+            let operation = response
+                .source()
+                .unwrap()
+                .downcast_ref::<OperationError>()
+                .unwrap();
+            let journal = operation
+                .source()
+                .unwrap()
+                .downcast_ref::<JournalError>()
+                .unwrap();
+            match journal {
+                JournalError::Cache(cache) => {
+                    assert!(matches!(
+                        cache,
+                        CacheError::Bound(_) | CacheError::WriteOrderOverflow { .. }
+                    ));
+                    if matches!(cache, CacheError::Bound(_)) {
+                        assert!(
+                            cache
+                                .source()
+                                .unwrap()
+                                .downcast_ref::<ResourceBoundError>()
+                                .is_some()
+                        );
+                    }
+                }
+                JournalError::SequenceKeyEncoding { key } => assert_eq!(key, &[255]),
+                other => panic!("unexpected journal cause: {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn an_internal_operation_retains_and_logs_the_full_typed_cause() {
+        let log = TestErrorLog::default();
+        let error = OperationError::State {
+            path: "private/state.json".into(),
+            source: std::io::Error::other("private storage failure"),
+        };
+
+        let connect = log.capture(|| ErrorCodes::of(error));
+
+        assert_eq!(connect.code, ErrorCode::Internal);
+        assert_eq!(connect.message.as_deref(), Some("internal server error"));
+        let source = connect
+            .source()
+            .unwrap()
+            .downcast_ref::<OperationError>()
+            .unwrap();
+        assert!(matches!(source, OperationError::State { .. }));
+        assert_eq!(
+            source.source().unwrap().to_string(),
+            "private storage failure"
+        );
+        assert!(log.text().contains("private/state.json"));
+        assert!(log.text().contains("private storage failure"));
+        assert!(log.text().contains("State"));
+    }
+
+    #[test]
+    fn an_input_the_project_does_not_hold_is_not_found() {
+        let error = OperationError::InputNotLoaded {
+            input: InputIdentity::of_content(b"x"),
+        };
+
+        assert_eq!(ErrorCodes::code(&error), ErrorCode::NotFound);
+    }
+
+    #[test]
+    fn claim_ownership_and_policy_origin_have_distinct_public_error_codes() {
+        let element = precision_claims::Element::new(
+            InputIdentity::of_content(b"owner"),
+            precision_binary_model::StageAddress::RuntimeImage(
+                precision_binary_model::VirtualAddress::new(1),
+            ),
+        );
+        let claim = precision_claims::ClaimId::from_digest([1; 32]);
+        for (error, code) in [
+            (
+                OperationError::from(JournalError::Policy(
+                    precision_claims::PolicyError::CombinerMismatch {
+                        kind: precision_claims::FactKind::Comment,
+                        combiner: precision_claims::Combiner::PickOne,
+                    },
+                )),
+                ErrorCode::InvalidArgument,
+            ),
+            (
+                OperationError::PolicyRequiresHuman,
+                ErrorCode::PermissionDenied,
+            ),
+            (
+                OperationError::from(precision_project::ProjectError::Journal(
+                    precision_journal::JournalError::ClaimNotOwned { element, claim },
+                )),
+                ErrorCode::PermissionDenied,
+            ),
+            (
+                OperationError::from(precision_project::ProjectError::Journal(
+                    precision_journal::JournalError::UnknownClaim { element, claim },
+                )),
+                ErrorCode::NotFound,
+            ),
+        ] {
+            assert_eq!(ErrorCodes::code(&error), code);
+            let response = ErrorCodes::of(error);
+            assert_eq!(response.code, code);
+            assert!(
+                response
+                    .source()
+                    .unwrap()
+                    .downcast_ref::<OperationError>()
+                    .is_some()
+            );
+        }
+    }
+
+    #[test]
+    fn conflict_admission_refusals_have_distinct_codes_and_preserved_typed_sources() {
+        let conflict = "ab".repeat(32).parse().unwrap();
+        let expected = "cd".repeat(32).parse().unwrap();
+        let found = "ef".repeat(32).parse().unwrap();
+        for (error, code) in [
+            (
+                OperationError::ConflictRequiresHuman,
+                ErrorCode::PermissionDenied,
+            ),
+            (
+                OperationError::ConflictRevisionChanged {
+                    conflict,
+                    expected,
+                    found,
+                },
+                ErrorCode::Aborted,
+            ),
+            (
+                OperationError::from(JournalError::UnknownConflict { conflict }),
+                ErrorCode::NotFound,
+            ),
+            (
+                OperationError::from(JournalError::ConflictReviewChanged { conflict }),
+                ErrorCode::Aborted,
+            ),
+            (
+                OperationError::from(JournalError::ConflictFile(
+                    precision_project_format::ConflictFileError::File(
+                        precision_project_format::RecordFileError::Bound(
+                            precision_resource_bounds::ResourceBoundError::LimitReached {
+                                bound: precision_resource_bounds::ResourceBound::ProjectRecordCount,
+                                limit: 1,
+                                attempted: 2,
+                            },
+                        ),
+                    ),
+                )),
+                ErrorCode::ResourceExhausted,
+            ),
+        ] {
+            let response = ErrorCodes::of(error);
+            assert_eq!(response.code, code);
+            assert!(
+                response
+                    .source()
+                    .unwrap()
+                    .downcast_ref::<OperationError>()
+                    .is_some()
+            );
+        }
+    }
+
+    #[test]
+    fn caller_action_refusals_are_invalid_arguments_with_walkable_causes() {
+        let response = ErrorCodes::of(OperationError::from(
+            precision_project::ProjectError::Journal(JournalError::ConflictReviewEvidence(
+                Box::new(precision_claims::ConflictAcknowledgementError::Resolution(
+                    precision_claims::ConflictResolutionError::EmptyClaims,
+                ))
+                .into(),
+            )),
+        ));
+        assert_eq!(response.code, ErrorCode::InvalidArgument);
+        let mut cause = response.source();
+        let mut retained = false;
+        while let Some(error) = cause {
+            if let Some(leaf) = error.downcast_ref::<precision_claims::ConflictResolutionError>() {
+                assert!(matches!(
+                    leaf,
+                    precision_claims::ConflictResolutionError::EmptyClaims
+                ));
+                retained = true;
+            }
+            cause = error.source();
+        }
+        assert!(retained);
+    }
+
+    #[test]
+    fn unsuitable_resolution_choices_preserve_their_typed_leaf() {
+        let response = ErrorCodes::of(OperationError::ConflictResolutionChoice(
+            precision_operations::ConflictResolutionChoiceError::EmptyAliases,
+        ));
+        assert_eq!(response.code, ErrorCode::InvalidArgument);
+        let operation = response
+            .source()
+            .unwrap()
+            .downcast_ref::<OperationError>()
+            .unwrap();
+        assert_eq!(
+            operation
+                .source()
+                .unwrap()
+                .downcast_ref::<precision_operations::ConflictResolutionChoiceError>(),
+            Some(&precision_operations::ConflictResolutionChoiceError::EmptyAliases)
+        );
+    }
+
+    #[test]
+    fn a_change_that_cannot_be_undone_is_a_failed_precondition() {
+        for error in [
+            OperationError::NothingToUndo,
+            OperationError::NothingToRedo,
+            OperationError::AlreadyUndone {
+                sequence: Sequence::new(1),
+            },
+        ] {
+            assert_eq!(ErrorCodes::code(&error), ErrorCode::FailedPrecondition);
+        }
+    }
+
+    #[test]
+    fn a_refused_file_change_tells_the_caller_the_file_and_what_to_do() {
+        let path = std::path::PathBuf::from("project.json");
+        let refusal = precision_project_format::FileChangeRefusal::HeldOpen {
+            path: path.clone(),
+            source: std::io::Error::from(std::io::ErrorKind::PermissionDenied),
+        };
+        let materialization = JournalError::Materialization {
+            sequence: precision_journal::Sequence::new(1),
+            path,
+            source: std::io::Error::new(std::io::ErrorKind::PermissionDenied, refusal),
+        };
+        let failure =
+            OperationError::from(precision_project::ProjectError::Journal(materialization));
+
+        assert_eq!(ErrorCodes::code(&failure), ErrorCode::FailedPrecondition);
+        let message = ErrorCodes::public_message(&failure);
+        assert!(message.contains("project.json"), "{message}");
+        assert!(message.contains("close that program"), "{message}");
+        assert_eq!(
+            ErrorCodes::file_remedy(&failure),
+            Some(super::HELD_OPEN_REMEDY)
+        );
+    }
+
+    #[test]
+    fn a_recorded_and_unwritten_entry_is_named_to_the_caller_and_is_not_an_internal_error() {
+        let held = || {
+            let path = std::path::PathBuf::from("project.json");
+            let refusal = precision_project_format::FileChangeRefusal::HeldOpen {
+                path: path.clone(),
+                source: std::io::Error::from(std::io::ErrorKind::PermissionDenied),
+            };
+            Box::new(JournalError::Materialization {
+                sequence: Sequence::new(1),
+                path,
+                source: std::io::Error::new(std::io::ErrorKind::PermissionDenied, refusal),
+            })
+        };
+        let cases = [
+            (
+                JournalError::Unwritten {
+                    sequence: Sequence::new(1),
+                    source: held().into(),
+                },
+                "do not give it again",
+            ),
+            (
+                JournalError::PendingEntry {
+                    sequence: Sequence::new(1),
+                    source: held().into(),
+                },
+                "this command is not recorded",
+            ),
+        ];
+        for (error, statement) in cases {
+            let failure = OperationError::from(precision_project::ProjectError::Journal(error));
+
+            assert_eq!(ErrorCodes::code(&failure), ErrorCode::FailedPrecondition);
+            let message = ErrorCodes::public_message(&failure);
+            for part in [statement, "entry 1", "project.json", "close that program"] {
+                assert!(message.contains(part), "{part}: {message}");
+            }
+        }
+        let later = OperationError::from(JournalError::NotMaterialized {
+            sequence: Sequence::new(1),
+        });
+        assert_eq!(ErrorCodes::code(&later), ErrorCode::FailedPrecondition);
+        assert_eq!(
+            ErrorCodes::journal_remedy(&later),
+            Some(super::NOT_MATERIALIZED_REMEDY)
+        );
+    }
+
+    #[test]
+    fn the_message_carries_the_chain_of_causes() {
+        let error = OperationError::InputUnreadable {
+            path: "missing.exe".into(),
+            source: std::io::Error::new(std::io::ErrorKind::NotFound, "no such file"),
+        };
+
+        let connect = ErrorCodes::of(error);
+
+        assert_eq!(connect.code, ErrorCode::NotFound);
+        assert!(
+            connect
+                .message
+                .as_deref()
+                .unwrap_or_default()
+                .contains("no such file"),
+            "{connect:?}"
+        );
+    }
+}
+
+#[cfg(test)]
+mod code_capacity_tests {
+    use super::*;
+
+    #[test]
+    fn every_canonical_connect_token_fits_the_shared_finite_capacity() {
+        let codes = [
+            "canceled",
+            "unknown",
+            "invalid_argument",
+            "deadline_exceeded",
+            "not_found",
+            "already_exists",
+            "permission_denied",
+            "resource_exhausted",
+            "failed_precondition",
+            "aborted",
+            "out_of_range",
+            "unimplemented",
+            "internal",
+            "unavailable",
+            "data_loss",
+            "unauthenticated",
+        ];
+        let mut longest = 0;
+        for token in codes {
+            let parsed: ErrorCode = token.parse().unwrap();
+            assert_eq!(parsed.as_str(), token);
+            longest = longest.max(token.len() as u64);
+            assert!(token.len() as u64 <= ErrorCodes::maximum_code_bytes());
+        }
+        assert_eq!(ErrorCodes::maximum_code_bytes(), longest);
+        assert_eq!(longest, 19);
+    }
+}

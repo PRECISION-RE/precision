@@ -1,0 +1,73 @@
+[package]
+name = "precision-api"
+description = "The Connect handlers of the daemon: validation at the entry, the mapping between the wire and the domain, the long operation tasks and the registration of the services"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+precision-types.workspace = true
+base16ct.workspace = true
+base64.workspace = true
+bon.workspace = true
+buffa.workspace = true
+bytes.workspace = true
+connectrpc.workspace = true
+futures-channel.workspace = true
+getrandom.workspace = true
+http.workspace = true
+http-body-util.workspace = true
+jiff.workspace = true
+precision-abi.workspace = true
+precision-attribution.workspace = true
+precision-binary-model.workspace = true
+precision-claims.workspace = true
+precision-clock.workspace = true
+precision-decoder.workspace = true
+precision-decimal-integer.workspace = true
+precision-contract.workspace = true
+precision-contract-projection.workspace = true
+precision-cpp.workspace = true
+precision-bounded-text.workspace = true
+precision-msvc.workspace = true
+precision-disassembly.workspace = true
+precision-journal.workspace = true
+precision-loader.workspace = true
+precision-operations.workspace = true
+precision-static-analysis.workspace = true
+precision-pass-host.workspace = true
+precision-project.workspace = true
+precision-project-format.workspace = true
+precision-registry.workspace = true
+precision-resource-bounds.workspace = true
+precision-reproducibility.workspace = true
+precision-store.workspace = true
+precision-transport.workspace = true
+precision-version-control.workspace = true
+precision-wire-model.workspace = true
+protovalidate-buffa.workspace = true
+serde_json.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+tower.workspace = true
+
+[dev-dependencies]
+allocation-counter.workspace = true
+buffa-descriptor.workspace = true
+precision-journal = { workspace = true, features = ["test-support"] }
+precision-decoder-iced-x86.workspace = true
+precision-decoder-yaxpeax-x86.workspace = true
+precision-fixtures = { workspace = true, features = ["legacy-contract"] }
+precision-wire-model-derive.workspace = true
+precision-loader-object.workspace = true
+precision-msvc-pelite.workspace = true
+precision-store-redb.workspace = true
+precision-version-control-gix.workspace = true
+tokio.workspace = true
+tracing-subscriber.workspace = true
