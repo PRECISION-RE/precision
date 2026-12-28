@@ -1,0 +1,46 @@
+[package]
+name = "precision-contract"
+description = "The Connect API contract: wire types, service traits and validators generated from the proto files, and the embedded descriptor set"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+build = "build.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+buffa = { workspace = true, features = ["json"] }
+bytes.workspace = true
+connectrpc.workspace = true
+http.workspace = true
+protovalidate-buffa.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[build-dependencies]
+bon.workspace = true
+buffa.workspace = true
+buffa-codegen.workspace = true
+connectrpc-build.workspace = true
+precision-contract-projection.workspace = true
+protoc-gen-protovalidate-buffa.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+bon.workspace = true
+base16ct.workspace = true
+buffa-codegen.workspace = true
+buffa-descriptor = { workspace = true, features = ["json", "reflect"] }
+connectrpc-build.workspace = true
+jsonschema.workspace = true
+precision-contract-projection.workspace = true
+precision-fixtures.workspace = true
+proptest.workspace = true
+protoc-gen-protovalidate-buffa.workspace = true
+semver.workspace = true
+sha2.workspace = true
+tempfile.workspace = true
+thiserror.workspace = true

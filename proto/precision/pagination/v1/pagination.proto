@@ -1,0 +1,17 @@
+syntax = "proto3";
+
+package precision.pagination.v1;
+
+import "buf/validate/validate.proto";
+import "precision/registry/v1/registry.proto";
+
+// One listing outcome whose complete item and cursor cannot fit the response bound.
+message PageRefusal {
+  string item_id = 1 [
+    (precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT,
+    (buf.validate.field).string.min_len = 1
+  ];
+  string bound = 2 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT, (buf.validate.field).string.min_len = 1];
+  uint64 limit = 3;
+  uint64 attempted = 4;
+}

@@ -1,0 +1,829 @@
+syntax = "proto3";
+
+// Qualified native publication and explicit selected analysis views.
+package precision.analysis.v1;
+
+import "buf/validate/validate.proto";
+import "precision/analysis/v1/analysis.proto";
+import "precision/analysis/v1/static_report.proto";
+import "precision/annotation/v1/annotation.proto";
+import "precision/location/v1/location.proto";
+import "precision/registry/v1/registry.proto";
+import "precision/pagination/v1/pagination.proto";
+
+// Caller parameters; provider identity and publication authority remain server owned.
+message NativeAnalysisParameters {
+  string input = 1 [
+    (precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT,
+    (buf.validate.field).string = {len: 64, pattern: "^[0-9a-f]{64}$"}
+  ];
+  repeated uint64 entry_points = 2;
+  optional uint32 minimum_string_characters = 3 [(buf.validate.field).uint32.gte = 1];
+}
+
+// Complete original registered implementation identity.
+message NativeProducerIdentity {
+  string name = 1 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_RECORD, (buf.validate.field).string.min_len = 1];
+  string version = 2 [
+    (precision.registry.v1.text_origin) = TEXT_ORIGIN_RECORD,
+    (buf.validate.field).string.min_len = 1
+  ];
+}
+
+// Actual reconstructible request, never accepted as caller publication authority.
+message NativeAnalysisRequestRecord {
+  string input = 1 [
+    (precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT,
+    (buf.validate.field).string = {len: 64, pattern: "^[0-9a-f]{64}$"}
+  ];
+  NativeProducerIdentity producer = 2 [(buf.validate.field).required = true];
+  repeated uint64 entry_points = 3;
+  uint32 minimum_string_characters = 4 [(buf.validate.field).uint32.gte = 1];
+}
+
+// Complete attested implementation, configuration and ordered captured inputs.
+message NativeProviderDescriptor {
+  string name = 1 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT, (buf.validate.field).string.min_len = 1];
+  string version = 2 [
+    (precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT,
+    (buf.validate.field).string.min_len = 1
+  ];
+  string artifact = 3 [
+    (precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT,
+    (buf.validate.field).string.min_len = 1
+  ];
+  string configuration = 4 [
+    (precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT,
+    (buf.validate.field).string = {len: 64, pattern: "^[0-9a-f]{64}$"}
+  ];
+  repeated string frozen_inputs = 5 [
+    (precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT,
+    (buf.validate.field).repeated.items.string = {len: 64, pattern: "^[0-9a-f]{64}$"}
+  ];
+  // Semantics version the implementation declares; absent when it declares none.
+  optional string declared_semantics = 6 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT];
+}
+
+// Named configured limit in its original unit.
+message NativeResourceLimit {
+  string name = 1 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT, (buf.validate.field).string.min_len = 1];
+  string unit = 2 [
+    (precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT,
+    (buf.validate.field).string = {in: ["bytes", "entries", "milliseconds", "depth", "steps"]}
+  ];
+  uint64 limit = 3;
+}
+
+// Whole-run resources consumed by the execution that produced retained content.
+message NativeRunAttestation {
+  repeated NativeResourceLimit bounds = 1;
+}
+
+// Exact cache configuration identity without an execution epoch.
+message NativeCacheIdentity {
+  string input = 1 [
+    (precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT,
+    (buf.validate.field).string = {len: 64, pattern: "^[0-9a-f]{64}$"}
+  ];
+  NativeProducerIdentity producer = 2 [(buf.validate.field).required = true];
+  string configuration = 3 [
+    (precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT,
+    (buf.validate.field).string = {len: 64, pattern: "^[0-9a-f]{64}$"}
+  ];
+}
+
+// Complete address ownership, including successful empty executions.
+message NativeAddressScope {
+  string input = 1 [
+    (precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT,
+    (buf.validate.field).string = {len: 64, pattern: "^[0-9a-f]{64}$"}
+  ];
+  precision.location.v1.ImageStage stage = 2 [(buf.validate.field).enum = {defined_only: true, not_in: [0]}];
+  repeated precision.annotation.v1.FactKind kinds = 3 [(buf.validate.field).repeated.items.enum = {defined_only: true, not_in: [0]}];
+}
+
+// Complete independently named semantic type ownership.
+message NativeTypeScope {
+  repeated string type_ids = 1 [
+    (precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT,
+    (buf.validate.field).repeated.items.string = {len: 64, pattern: "^[0-9a-f]{64}$"}
+  ];
+  repeated precision.annotation.v1.FactKind kinds = 2 [(buf.validate.field).repeated.items.enum = {defined_only: true, not_in: [0]}];
+}
+
+// One complete replaceable fact scope.
+message NativeOutputScope {
+  oneof scope {
+    option (buf.validate.oneof).required = true;
+    NativeAddressScope address = 1;
+    NativeTypeScope types = 2;
+  }
+}
+
+// Original complete admitted implementation, request and image recipe.
+message NativeRecipe {
+  NativeCacheIdentity identity = 1 [(buf.validate.field).required = true];
+  NativeAnalysisRequestRecord request = 2 [(buf.validate.field).required = true];
+  precision.location.v1.ImageStage stage = 3 [(buf.validate.field).enum = {defined_only: true, not_in: [0]}];
+  string mapping = 4 [
+    (precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT,
+    (buf.validate.field).string = {len: 64, pattern: "^[0-9a-f]{64}$"}
+  ];
+  NativeProviderDescriptor load_origin = 5 [(buf.validate.field).required = true];
+  NativeProviderDescriptor decoder = 6 [(buf.validate.field).required = true];
+  optional NativeProviderDescriptor metadata = 7;
+  string artifact = 8 [
+    (precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT,
+    (buf.validate.field).string.min_len = 1
+  ];
+  // Per-item resource limits recorded in namespace identity.
+  repeated NativeResourceLimit bounds = 9;
+  string qualification = 10 [
+    (precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT,
+    (buf.validate.field).string = {len: 64, pattern: "^[0-9a-f]{64}$"}
+  ];
+  repeated NativeOutputScope scope = 11;
+}
+
+// Actual consulted return-property query and continuation decision.
+message NativeReturnQuery {
+  precision.annotation.v1.AnalysisReadSelector selector = 1 [(buf.validate.field).required = true];
+  bool suppressed = 2;
+}
+
+// Original lengths of inconsistent image segments.
+message NativeSegmentLengthMismatch {
+  uint64 file_length = 1;
+  uint64 runtime_length = 2;
+}
+
+// Both original overlapping ranges with their image stages.
+message NativeOverlappingRanges {
+  precision.location.v1.StagedRange first = 1 [(buf.validate.field).required = true];
+  precision.location.v1.StagedRange second = 2 [(buf.validate.field).required = true];
+}
+
+// Exact typed image mapping refusal.
+message NativeMappingFailure {
+  oneof cause {
+    option (buf.validate.oneof).required = true;
+    bool empty_segment = 1 [(buf.validate.field).bool.const = true];
+    NativeSegmentLengthMismatch segment_length_mismatch = 2;
+    NativeOverlappingRanges overlapping_file_ranges = 3;
+    NativeOverlappingRanges overlapping_runtime_ranges = 4;
+    uint64 file_offset_outside_mapped_ranges = 5;
+    uint64 runtime_address_outside_mapped_ranges = 6;
+  }
+}
+
+// Actual rooted instruction and original decoder refusal.
+message NativeDecodeRefusal {
+  uint64 address = 1;
+  DecodeFailure source = 2 [(buf.validate.field).enum = {defined_only: true, not_in: [0]}];
+}
+
+// Actual instruction and complete original image mapping refusal.
+message NativeMappingRefusal {
+  uint64 address = 1;
+  NativeMappingFailure source = 2 [(buf.validate.field).required = true];
+}
+
+// Actual instruction, decoded length and available backed bytes.
+message NativeInvalidLength {
+  uint64 address = 1;
+  uint32 length = 2 [(buf.validate.field).uint32.lte = 255];
+  uint64 available = 3;
+}
+
+// Actual instruction extent whose continuation cannot be represented.
+message NativeAddressOverflow {
+  uint64 address = 1;
+  uint32 length = 2 [(buf.validate.field).uint32.lte = 255];
+}
+
+// Actual numeric immediate without qualified reference semantics.
+message NativeImmediateRefusal {
+  uint64 address = 1;
+  uint64 target = 2;
+}
+
+// Exact mapped ends of a noncontiguous instruction.
+message NativeNoncontiguousRefusal {
+  uint64 address = 1;
+  uint64 first = 2;
+  uint64 last = 3;
+  uint32 length = 4 [(buf.validate.field).uint32.lte = 255];
+}
+
+// Actual mapped instruction extent with unavailable or inconsistent backing.
+message NativeBackingRefusal {
+  uint64 address = 1;
+  uint64 file_offset = 2;
+  uint32 length = 3 [(buf.validate.field).uint32.lte = 255];
+}
+
+// Complete typed per-instruction refusal, independent of retained candidates.
+message NativeQualificationRefusal {
+  oneof cause {
+    option (buf.validate.oneof).required = true;
+    uint64 unproven_root = 1;
+    NativeDecodeRefusal decode = 2;
+    NativeMappingRefusal mapping = 3;
+    NativeInvalidLength invalid_length = 4;
+    NativeAddressOverflow address_overflow = 5;
+    uint64 presentation_only = 6;
+    NativeImmediateRefusal immediate = 7;
+    uint64 not_executable = 8;
+    NativeNoncontiguousRefusal noncontiguous = 9;
+    NativeBackingRefusal backing_unavailable = 10;
+    NativeBackingRefusal backing_mismatch = 11;
+  }
+}
+
+// Complete prospective dependency component in original stable order.
+message NativeDependencyCycle {
+  repeated string namespaces = 1 [
+    (precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT,
+    (buf.validate.field).repeated.items.string = {len: 64, pattern: "^[0-9a-f]{64}$"}
+  ];
+}
+
+// Original reason retained bytes cannot supply current support.
+message NativePendingCause {
+  oneof cause {
+    option (buf.validate.oneof).required = true;
+    bool changed_reads = 1 [(buf.validate.field).bool.const = true];
+    bool missing_output = 2 [(buf.validate.field).bool.const = true];
+    bool reconstruction_required = 3 [(buf.validate.field).bool.const = true];
+    bool invoking = 4 [(buf.validate.field).bool.const = true];
+    NativeProducerIdentity unavailable_producer = 5;
+    bool recipe_changed = 6 [(buf.validate.field).bool.const = true];
+    NativeDependencyCycle cycle = 7;
+    NativeDrift drift = 8;
+    NativeBaselineUnavailable baseline_unavailable = 9;
+    NativeRetentionBound retention_bound = 10;
+  }
+}
+
+// The retained output exceeds a per-namespace bound lowered after it was admitted, so it is held outside current
+// support without being loaded by a recompute. Only the bound is recorded; its current limit and the stored measure are
+// derived from the header and the bounds in force.
+message NativeRetentionBound {
+  // The bound exceeded: `entry_count` or `pass_memory`.
+  string bound = 1 [
+    (precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT,
+    (buf.validate.field).string = {in: ["entry_count", "pass_memory"]}
+  ];
+  // What releases the namespace: raise the bound; for `entry_count`, also recompute the namespace on an explicit
+  // request. A namespace held by `pass_memory` is released by raising the pass memory to at least `measure`.
+  string remedy = 2 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT];
+  // The limit of that bound in force when this was read, in the unit of the bound: entries for `entry_count`, the stored
+  // value bytes of the item rows for `pass_memory`.
+  uint64 limit = 3;
+  // What the namespace retains, in the same unit.
+  uint64 measure = 4;
+}
+
+// No trusted confirmed baseline exists for the namespace: its history left the active catalogue. The retained output
+// is a candidate outside current support until an attributed confirmation of that candidate establishes a baseline.
+message NativeBaselineUnavailable {
+  string candidate_content_digest = 1 [
+    (precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT,
+    (buf.validate.field).string = {len: 64, pattern: "^[0-9a-f]{64}$"}
+  ];
+  // Address of the evidence of the candidate; the confirmation binds it beside the candidate digest.
+  string evidence_address = 2 [
+    (precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT,
+    (buf.validate.field).string = {len: 64, pattern: "^[0-9a-f]{64}$"}
+  ];
+  // Method that accepts the candidate output as the namespace's new baseline.
+  string confirming_operation = 3 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT];
+}
+
+// The item rows the operator last confirmed differ from the rows this publication observed under the same recipe.
+message NativeDrift {
+  string confirmed_content_digest = 1 [
+    (precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT,
+    (buf.validate.field).string = {len: 64, pattern: "^[0-9a-f]{64}$"}
+  ];
+  string observed_content_digest = 2 [
+    (precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT,
+    (buf.validate.field).string = {len: 64, pattern: "^[0-9a-f]{64}$"}
+  ];
+  // Method that accepts the observed output as the new baseline.
+  string confirming_operation = 3 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT];
+}
+
+// Eligibility is independent of whether original result bytes remain retained.
+message NativeNamespaceState {
+  oneof state {
+    option (buf.validate.oneof).required = true;
+    bool current = 1 [(buf.validate.field).bool.const = true];
+    NativePendingCause pending = 2;
+  }
+}
+
+// Attributed explicit configuration surviving result-cache loss.
+message NativeSelectedAnalysis {
+  string namespace_id = 1 [
+    (precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT,
+    (buf.validate.field).string = {len: 64, pattern: "^[0-9a-f]{64}$"}
+  ];
+  NativeAnalysisRequestRecord request = 2 [(buf.validate.field).required = true];
+  precision.annotation.v1.TrackedAttribution selected_by = 3 [(buf.validate.field).required = true];
+}
+
+// Public protocol code with a safe diagnostic; original typed causes remain server side.
+message NativeOperationRefusal {
+  string code = 1 [
+    (precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT,
+    (buf.validate.field).string = {min_len: 1, pattern: "^[a-z_]+$"}
+  ];
+  string message = 2 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_MIXED, (buf.validate.field).string.min_len = 1];
+  NativeResponseCapacityDetails response_capacity = 3;
+}
+
+// Whether the complete attributed outcome also exceeds capacity without the committed prefix.
+enum NativeResponseCapacityScope {
+  NATIVE_RESPONSE_CAPACITY_SCOPE_UNSPECIFIED = 0;
+  NATIVE_RESPONSE_CAPACITY_SCOPE_SINGLETON = 1;
+  NATIVE_RESPONSE_CAPACITY_SCOPE_CUMULATIVE = 2;
+}
+
+// Capacity admission before execution or before publishing a measured candidate.
+enum NativeResponseCapacityPhase {
+  NATIVE_RESPONSE_CAPACITY_PHASE_UNSPECIFIED = 0;
+  NATIVE_RESPONSE_CAPACITY_PHASE_GUARANTEED_OUTCOME = 1;
+  NATIVE_RESPONSE_CAPACITY_PHASE_CANDIDATE_SUCCESS = 2;
+}
+
+// Encoded prefix is exact; reservation fields are proven wire upper bounds.
+// Residual is the effective limit less the complete framed prefix and guaranteed terminal.
+message NativeResponseCapacityDetails {
+  string namespace_id = 1 [
+    (precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT,
+    (buf.validate.field).string = {len: 64, pattern: "^[0-9a-f]{64}$"}
+  ];
+  uint64 server_limit_bytes = 2;
+  optional uint64 client_limit_bytes = 3;
+  uint64 effective_limit_bytes = 4;
+  uint64 committed_prefix_bytes = 5;
+  uint64 terminal_reservation_bytes = 6;
+  uint64 residual_bytes = 7;
+  uint64 singleton_reservation_bytes = 8;
+  uint64 cumulative_reservation_bytes = 9;
+  NativeResponseCapacityScope scope = 10 [(buf.validate.field).enum = {defined_only: true, not_in: [0]}];
+  NativeResponseCapacityPhase phase = 11 [(buf.validate.field).enum = {defined_only: true, not_in: [0]}];
+}
+
+// Actual atomic namespace outcome with its returned coherent view.
+message NativePublicationOutcome {
+  oneof outcome {
+    option (buf.validate.oneof).required = true;
+    precision.annotation.v1.AnalysisRevision stored = 1;
+    precision.annotation.v1.AnalysisRevision unchanged = 2;
+    precision.annotation.v1.AnalysisRevision stale = 3;
+    precision.annotation.v1.AnalysisRevision excluded = 4;
+  }
+}
+
+// Session observation distinct from catalog proof eligibility.
+message NativeInvocationState {
+  oneof state {
+    option (buf.validate.oneof).required = true;
+    bool reconstructing = 1 [(buf.validate.field).bool.const = true];
+    bool invoking = 2 [(buf.validate.field).bool.const = true];
+    NativeOperationRefusal refused = 3;
+    NativePublicationOutcome completed = 4;
+  }
+}
+
+// Original view and actual latest session outcome of one selected producer.
+message NativeInvocationObservation {
+  string namespace_id = 1 [
+    (precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT,
+    (buf.validate.field).string = {len: 64, pattern: "^[0-9a-f]{64}$"}
+  ];
+  precision.annotation.v1.AnalysisRevision revision = 2 [(buf.validate.field).required = true];
+  NativeInvocationState state = 3 [(buf.validate.field).required = true];
+}
+
+// Logical namespace control and the availability of the selected production source.
+message NativeNamespaceSummary {
+  string namespace_id = 1 [
+    (precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT,
+    (buf.validate.field).string = {len: 64, pattern: "^[0-9a-f]{64}$"}
+  ];
+  NativeNamespaceState state = 3 [(buf.validate.field).required = true];
+  optional string confirmed_content_digest = 12 [
+    (precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT,
+    (buf.validate.field).string = {len: 64, pattern: "^[0-9a-f]{64}$"}
+  ];
+  oneof availability {
+    option (buf.validate.oneof).required = true;
+    NativeNamespaceProduction available = 17;
+    bool unavailable = 18 [(buf.validate.field).bool.const = true];
+  }
+  reserved 2, 4 to 11, 13 to 16;
+  reserved "recipe", "read_revision", "claim_rows", "read_rows", "reference_rows", "return_read_rows", "return_query_rows", "refusal_rows", "content_digest", "qualification_mapping", "producing_resources", "bytes", "bytes_verified";
+}
+
+// Exact producing metadata, present for an available source even when every payload kind is empty.
+message NativeNamespaceProduction {
+  NativeRecipe recipe = 1 [(buf.validate.field).required = true];
+  optional precision.annotation.v1.AnalysisRevision read_revision = 2;
+  uint64 claim_rows = 3;
+  uint64 read_rows = 4;
+  uint64 reference_rows = 5;
+  uint64 return_read_rows = 6;
+  uint64 return_query_rows = 7;
+  uint64 refusal_rows = 8;
+  string content_digest = 9 [
+    (precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT,
+    (buf.validate.field).string = {len: 64, pattern: "^[0-9a-f]{64}$"}
+  ];
+  optional string qualification_mapping = 10 [
+    (precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT,
+    (buf.validate.field).string = {len: 64, pattern: "^[0-9a-f]{64}$"}
+  ];
+  optional NativeRunAttestation producing_resources = 11;
+  uint64 bytes = 12;
+  // Whether `bytes` was checked exactly against the rows when the project was opened. It is not when the retained memory
+  // exceeds the pass memory: a claim row too long to build leaves its element row unread, and `bytes` is then only held
+  // to be at least what the walk measured.
+  bool bytes_verified = 13;
+}
+
+// Kind of one ordinal row of a namespace.
+enum NativeEvidenceKind {
+  NATIVE_EVIDENCE_KIND_UNSPECIFIED = 0;
+  NATIVE_EVIDENCE_KIND_READ = 1;
+  NATIVE_EVIDENCE_KIND_REFERENCE = 2;
+  NATIVE_EVIDENCE_KIND_RETURN_READ = 3;
+  NATIVE_EVIDENCE_KIND_RETURN_QUERY = 4;
+  NATIVE_EVIDENCE_KIND_REFUSAL = 5;
+}
+
+// One ordinal row of a namespace's evidence.
+message NativeEvidenceRow {
+  oneof row {
+    option (buf.validate.oneof).required = true;
+    precision.annotation.v1.AnalysisReadObservation read = 1;
+    precision.annotation.v1.QualifiedInstructionReference reference = 2;
+    uint64 return_read = 3;
+    NativeReturnQuery return_query = 4;
+    NativeQualificationRefusal refusal = 5;
+  }
+}
+
+// Independently retained namespace production selected for inspection.
+enum NativeNamespaceSource {
+  NATIVE_NAMESPACE_SOURCE_UNSPECIFIED = 0;
+  NATIVE_NAMESPACE_SOURCE_OBSERVED = 1;
+  NATIVE_NAMESPACE_SOURCE_CONFIRMED = 2;
+}
+
+// An unavailable confirmed baseline differs from an available empty production.
+enum NativeSourceAvailability {
+  NATIVE_SOURCE_AVAILABILITY_UNSPECIFIED = 0;
+  NATIVE_SOURCE_AVAILABILITY_AVAILABLE = 1;
+  NATIVE_SOURCE_AVAILABILITY_UNAVAILABLE = 2;
+}
+
+// One page of one kind of a namespace's evidence rows; the opaque token binds source, kind and payload.
+message ListNativeNamespaceEvidenceRequest {
+  string namespace_id = 1 [(buf.validate.field).string = {len: 64, pattern: "^[0-9a-f]{64}$"}];
+  NativeEvidenceKind kind = 2 [(buf.validate.field).enum = {defined_only: true, not_in: [0]}];
+  int32 page_size = 3 [(buf.validate.field).int32.gte = 0];
+  string page_token = 4 [(buf.validate.field).string.max_len = 4096];
+  // Client byte budget of one page; the server coerces it down to its own api-response-size.
+  // Through MCP it bounds the text content, the marks of its texts included, and the structured content repeats it.
+  optional uint64 max_page_bytes = 5;
+  // Unspecified selects the latest observed production.
+  NativeNamespaceSource source = 6 [(buf.validate.field).enum.defined_only = true];
+}
+
+message ListNativeNamespaceEvidenceResponse {
+  repeated NativeEvidenceRow rows = 1;
+  repeated precision.pagination.v1.PageRefusal refusals = 3;
+  string next_page_token = 2 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT];
+  NativeNamespaceSource source = 4 [(buf.validate.field).enum = {defined_only: true, not_in: [0]}];
+  NativeSourceAvailability availability = 5 [(buf.validate.field).enum = {defined_only: true, not_in: [0]}];
+}
+
+// One page of namespace summaries; `page_token` is opaque and binds the revision the listing started under.
+message ListNativeNamespacesRequest {
+  int32 page_size = 1 [(buf.validate.field).int32.gte = 0];
+  string page_token = 2 [(buf.validate.field).string.max_len = 4096];
+  // Client byte budget of one page; the server coerces it down to its own api-response-size.
+  // Through MCP it bounds the text content, the marks of its texts included, and the structured content repeats it.
+  optional uint64 max_page_bytes = 3;
+  // Unspecified selects the latest observed production of each namespace.
+  NativeNamespaceSource source = 4 [(buf.validate.field).enum.defined_only = true];
+}
+
+message ListNativeNamespacesResponse {
+  precision.annotation.v1.AnalysisRevision revision = 1 [(buf.validate.field).required = true];
+  repeated NativeNamespaceSummary namespaces = 2;
+  repeated precision.pagination.v1.PageRefusal refusals = 4;
+  string next_page_token = 3 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT];
+  NativeNamespaceSource source = 5 [(buf.validate.field).enum = {defined_only: true, not_in: [0]}];
+}
+
+// One page of the claims of one namespace; `page_token` is opaque and binds the namespace content it lists.
+message ListNativeNamespaceClaimsRequest {
+  string namespace_id = 1 [(buf.validate.field).string = {len: 64, pattern: "^[0-9a-f]{64}$"}];
+  int32 page_size = 2 [(buf.validate.field).int32.gte = 0];
+  string page_token = 3 [(buf.validate.field).string.max_len = 4096];
+  // Client byte budget of one page; the server coerces it down to its own api-response-size.
+  // Through MCP it bounds the text content, the marks of its texts included, and the structured content repeats it.
+  optional uint64 max_page_bytes = 4;
+  // Unspecified selects the latest observed production.
+  NativeNamespaceSource source = 5 [(buf.validate.field).enum.defined_only = true];
+}
+
+message ListNativeNamespaceClaimsResponse {
+  repeated precision.annotation.v1.ClaimRecord claims = 1;
+  repeated precision.pagination.v1.PageRefusal refusals = 3;
+  string next_page_token = 2 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT];
+  NativeNamespaceSource source = 4 [(buf.validate.field).enum = {defined_only: true, not_in: [0]}];
+  NativeSourceAvailability availability = 5 [(buf.validate.field).enum = {defined_only: true, not_in: [0]}];
+}
+
+// One page of the namespaces that hold one claim.
+message ListNativeClaimOwnersRequest {
+  string claim_id = 1 [(buf.validate.field).string = {len: 64, pattern: "^[0-9a-f]{64}$"}];
+  int32 page_size = 2 [(buf.validate.field).int32.gte = 0];
+  string page_token = 3 [(buf.validate.field).string.max_len = 4096];
+  // Client byte budget of one page; the server coerces it down to its own api-response-size.
+  // Through MCP it bounds the text content, the marks of its texts included, and the structured content repeats it.
+  optional uint64 max_page_bytes = 4;
+}
+
+message ListNativeClaimOwnersResponse {
+  repeated string namespaces = 1 [
+    (precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT,
+    (buf.validate.field).repeated.items.string = {len: 64, pattern: "^[0-9a-f]{64}$"}
+  ];
+  repeated precision.pagination.v1.PageRefusal refusals = 3;
+  string next_page_token = 2 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT];
+}
+
+// One page of the session invocation observations, in namespace order.
+message ListNativeInvocationsRequest {
+  int32 page_size = 1 [(buf.validate.field).int32.gte = 0];
+  string page_token = 2 [(buf.validate.field).string.max_len = 4096];
+  // Client byte budget of one page; the server coerces it down to its own api-response-size.
+  // Through MCP it bounds the text content, the marks of its texts included, and the structured content repeats it.
+  optional uint64 max_page_bytes = 3;
+}
+
+message ListNativeInvocationsResponse {
+  repeated NativeInvocationObservation invocations = 1;
+  repeated precision.pagination.v1.PageRefusal refusals = 3;
+  string next_page_token = 2 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT];
+}
+
+message GetNativeAnalysisStatusRequest {}
+
+// Coherent revision with the counts of the catalog; every collection is read through its paged listing.
+message GetNativeAnalysisStatusResponse {
+  reserved 2, 3, 4, 5;
+  reserved "selected", "namespaces", "owners", "invocations";
+  precision.annotation.v1.AnalysisRevision revision = 1 [(buf.validate.field).required = true];
+  uint64 selected_count = 6;
+  uint64 namespace_count = 7;
+  uint64 invocation_count = 8;
+  uint64 cumulative_bytes = 9;
+  // The units the catalogue limits are judged in, with the limits in force.
+  NativeCatalogUsage usage = 10;
+  // The namespaces whose own verification did not fit the pass memory, in canonical order. Each is held out of the view
+  // and none is fenced.
+  repeated NativeUnverifiedNamespace unverified_namespaces = 11;
+}
+
+// A namespace the pass memory could not verify, named by its route. `operation` is `header_validation`,
+// `attestation_row` or `row_validation`; `bound` is `pass_memory`; `limit` is the pass memory in force. `figure` is what
+// the operation needs: `figure_kind` `exact` names a stored length, `lower_bound` the scratch at the first crossing of
+// the limit, which is never an exact figure.
+message NativeUnverifiedNamespace {
+  string namespace_id = 1 [
+    (precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT,
+    (buf.validate.field).string = {len: 64, pattern: "^[0-9a-f]{64}$"}
+  ];
+  string operation = 2 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT];
+  string bound = 3 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT];
+  uint64 limit = 4;
+  uint64 figure = 5;
+  string figure_kind = 6 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT];
+  // What releases the namespace.
+  string remedy = 7 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT];
+}
+
+// The logical encoded size of the derived catalogue in the units of its limits, never the size of the file the engine
+// keeps. `actual_bytes` B is `namespace_bytes` U, `attestation_bytes` A and `control_bytes` R; `output_bytes` O is B less
+// the `lifecycle_bytes` M; `reserved_bytes` W is O plus `reserved_lifecycle_bytes` E, the reserve set aside so that a
+// required state change always fits. An optional write is declined when W or `namespaces` N grows past the larger of its
+// limit and what the catalogue held before it.
+message NativeCatalogUsage {
+  // Routed logical namespaces.
+  uint64 namespaces = 1;
+  uint64 namespace_bytes = 2;
+  uint64 attestation_bytes = 3;
+  uint64 control_bytes = 4;
+  uint64 lifecycle_bytes = 5;
+  uint64 reserved_lifecycle_bytes = 6;
+  uint64 actual_bytes = 7;
+  uint64 output_bytes = 8;
+  uint64 reserved_bytes = 9;
+  // The configured derived-cache-size, which W is judged against.
+  uint64 byte_limit = 10;
+  // The configured derived-cache-count, which N is judged against.
+  uint64 namespace_limit = 11;
+  // Whether the catalogue holds more than a configured limit allows, so that it declines optional growth.
+  bool over_limit = 12;
+  // Header rows of the sealed families, which stay in the store and count with the headers N is judged by.
+  uint64 historical_headers = 13;
+  // Header rows of the active families that no route reaches, fenced or malformed, which count likewise.
+  uint64 invalid_headers = 14;
+  // The bytes of the state slots beyond their reserve: protected old usage, already inside `reserved_lifecycle_bytes`.
+  uint64 out_of_envelope_bytes = 15;
+  // Every physical production/header occurrence used by derived-cache-count admission.
+  uint64 physical_headers = 16;
+}
+
+// One page of the selected analyses in namespace order; `page_token` is opaque.
+message ListNativeSelectionsRequest {
+  int32 page_size = 1 [(buf.validate.field).int32.gte = 0];
+  string page_token = 2 [(buf.validate.field).string.max_len = 4096];
+  // Client byte budget of one page; the server coerces it down to its own api-response-size.
+  // Through MCP it bounds the text content, the marks of its texts included, and the structured content repeats it.
+  optional uint64 max_page_bytes = 3;
+}
+
+message ListNativeSelectionsResponse {
+  repeated NativeSelectedAnalysis selections = 1;
+  repeated precision.pagination.v1.PageRefusal refusals = 3;
+  string next_page_token = 2 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT];
+}
+
+message ProduceNativeAnalysisRequest {
+  NativeAnalysisParameters parameters = 1 [(buf.validate.field).required = true];
+}
+
+// Original host-accepted snapshot report and actual publication outcome.
+message NativeAnalysisResult {
+  string namespace_id = 1 [
+    (precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT,
+    (buf.validate.field).string = {len: 64, pattern: "^[0-9a-f]{64}$"}
+  ];
+  precision.annotation.v1.AnalysisRevision read_revision = 2 [(buf.validate.field).required = true];
+  AnalyzeStaticResponse report = 3 [(buf.validate.field).required = true];
+  NativePublicationOutcome publication = 4 [(buf.validate.field).required = true];
+  NativeReportCacheOutcome cache = 5 [(buf.validate.field).required = true];
+}
+
+message ProduceNativeAnalysisResponse {
+  NativeAnalysisResult result = 1 [(buf.validate.field).required = true];
+  precision.annotation.v1.TrackedAttribution initiated_by = 2 [(buf.validate.field).required = true];
+}
+
+message SelectNativeAnalysisRequest {
+  NativeAnalysisParameters parameters = 1 [(buf.validate.field).required = true];
+  precision.annotation.v1.AnalysisRevision expected_revision = 2 [(buf.validate.field).required = true];
+}
+
+// Original human selection change receipt.
+message SelectNativeAnalysisResponse {
+  precision.annotation.v1.ChangeReceipt receipt = 1 [(buf.validate.field).required = true];
+}
+
+message DeselectNativeAnalysisRequest {
+  string namespace_id = 1 [(buf.validate.field).string = {len: 64, pattern: "^[0-9a-f]{64}$"}];
+  precision.annotation.v1.AnalysisRevision expected_revision = 2 [(buf.validate.field).required = true];
+}
+
+// Original human deselection change receipt.
+message DeselectNativeAnalysisResponse {
+  precision.annotation.v1.ChangeReceipt receipt = 1 [(buf.validate.field).required = true];
+}
+
+message ConfirmDriftedNativeAnalysisRequest {
+  string namespace_id = 1 [(buf.validate.field).string = {len: 64, pattern: "^[0-9a-f]{64}$"}];
+  precision.annotation.v1.AnalysisRevision expected_revision = 2 [(buf.validate.field).required = true];
+}
+
+// Original human confirmation change receipt of drifted native output.
+message ConfirmDriftedNativeAnalysisResponse {
+  precision.annotation.v1.ChangeReceipt receipt = 1 [(buf.validate.field).required = true];
+}
+
+// The operator examined one candidate output; the confirmation binds its content digest, its evidence and the exact
+// project view.
+message ConfirmRecoveredNativeAnalysisRequest {
+  string namespace_id = 1 [(buf.validate.field).string = {len: 64, pattern: "^[0-9a-f]{64}$"}];
+  string candidate_content_digest = 2 [(buf.validate.field).string = {len: 64, pattern: "^[0-9a-f]{64}$"}];
+  string evidence_address = 3 [(buf.validate.field).string = {len: 64, pattern: "^[0-9a-f]{64}$"}];
+  precision.annotation.v1.AnalysisRevision expected_revision = 4 [(buf.validate.field).required = true];
+}
+
+// Original human confirmation change receipt of a candidate output that had no trusted baseline.
+message ConfirmRecoveredNativeAnalysisResponse {
+  precision.annotation.v1.ChangeReceipt receipt = 1 [(buf.validate.field).required = true];
+}
+
+// Optional response-byte offer, coerced down to the configured server capacity.
+message RecomputeSelectedAnalysisRequest {
+  optional uint64 max_response_bytes = 1;
+}
+
+// Actual independently handled result with its original observed view.
+message NativeRecomputeResult {
+  string namespace_id = 1 [
+    (precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT,
+    (buf.validate.field).string = {len: 64, pattern: "^[0-9a-f]{64}$"}
+  ];
+  precision.annotation.v1.AnalysisRevision observed_revision = 2 [(buf.validate.field).required = true];
+  oneof outcome {
+    option (buf.validate.oneof).required = true;
+    NativeAnalysisResult published = 3;
+    NativeOperationRefusal refused = 4;
+  }
+}
+
+// Global stops retain every already completed independent result.
+message RecomputeSelectedAnalysisResponse {
+  repeated NativeRecomputeResult results = 1;
+  optional NativeOperationRefusal stop = 2;
+  precision.annotation.v1.TrackedAttribution initiated_by = 3 [(buf.validate.field).required = true];
+}
+
+// Actual native producer operations through the common descriptor registry.
+service NativeAnalysisService {
+  // Reads the complete native catalog, selected view and invocation observations.
+  rpc GetNativeAnalysisStatus(GetNativeAnalysisStatusRequest) returns (GetNativeAnalysisStatusResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (precision.registry.v1.operation) = {effect: EFFECT_CLASS_READ cli_name: "analysis-status" mcp: MCP_EXPOSURE_TOOL};
+  }
+  // Pages namespace summaries of the coherent catalog; each page is read under the revision the listing started under.
+  rpc ListNativeNamespacesFromSource(ListNativeNamespacesRequest) returns (ListNativeNamespacesResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (precision.registry.v1.operation) = {effect: EFFECT_CLASS_READ cli_name: "list-native-namespaces" mcp: MCP_EXPOSURE_TOOL};
+  }
+  // Pages the claims of one namespace, each page read under the namespace content the listing started with.
+  rpc ListNativeNamespaceClaimsFromSource(ListNativeNamespaceClaimsRequest) returns (ListNativeNamespaceClaimsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (precision.registry.v1.operation) = {effect: EFFECT_CLASS_READ cli_name: "list-native-namespace-claims" mcp: MCP_EXPOSURE_TOOL};
+  }
+  // Pages the namespaces that hold one claim.
+  rpc ListNativeClaimOwners(ListNativeClaimOwnersRequest) returns (ListNativeClaimOwnersResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (precision.registry.v1.operation) = {effect: EFFECT_CLASS_READ cli_name: "list-native-claim-owners" mcp: MCP_EXPOSURE_TOOL};
+  }
+  // Pages one kind of a namespace's evidence rows, each page read under the namespace content it lists.
+  rpc ListNativeNamespaceEvidenceFromSource(ListNativeNamespaceEvidenceRequest) returns (ListNativeNamespaceEvidenceResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (precision.registry.v1.operation) = {effect: EFFECT_CLASS_READ cli_name: "list-native-namespace-evidence" mcp: MCP_EXPOSURE_TOOL};
+  }
+  // Pages the selected analyses in namespace order.
+  rpc ListNativeSelections(ListNativeSelectionsRequest) returns (ListNativeSelectionsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (precision.registry.v1.operation) = {effect: EFFECT_CLASS_READ cli_name: "list-native-selections" mcp: MCP_EXPOSURE_TOOL};
+  }
+  // Pages the session invocation observations.
+  rpc ListNativeInvocations(ListNativeInvocationsRequest) returns (ListNativeInvocationsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (precision.registry.v1.operation) = {effect: EFFECT_CLASS_READ cli_name: "list-native-invocations" mcp: MCP_EXPOSURE_TOOL};
+  }
+  // Produces native analysis without changing the explicit human selection.
+  rpc ProduceNativeAnalysis(ProduceNativeAnalysisRequest) returns (ProduceNativeAnalysisResponse) {
+    option idempotency_level = IDEMPOTENT;
+    option (precision.registry.v1.operation) = {effect: EFFECT_CLASS_WRITE cli_name: "produce-native-analysis" mcp: MCP_EXPOSURE_TOOL long_running: true};
+  }
+  // Selects a native request at the caller's exact coherent project revision.
+  rpc SelectNativeAnalysis(SelectNativeAnalysisRequest) returns (SelectNativeAnalysisResponse) {
+    option idempotency_level = IDEMPOTENT;
+    option (precision.registry.v1.operation) = {effect: EFFECT_CLASS_WRITE cli_name: "select-native-analysis" mcp: MCP_EXPOSURE_TOOL};
+  }
+  // Removes an explicit selection at the caller's exact coherent project revision.
+  rpc DeselectNativeAnalysis(DeselectNativeAnalysisRequest) returns (DeselectNativeAnalysisResponse) {
+    option idempotency_level = IDEMPOTENT;
+    option (precision.registry.v1.operation) = {effect: EFFECT_CLASS_WRITE cli_name: "deselect-native-analysis" mcp: MCP_EXPOSURE_TOOL};
+  }
+  // Confirms drifted native output as its namespace's new baseline; a repeat changes nothing.
+  rpc ConfirmDriftedNativeAnalysis(ConfirmDriftedNativeAnalysisRequest) returns (ConfirmDriftedNativeAnalysisResponse) {
+    option idempotency_level = IDEMPOTENT;
+    option (precision.registry.v1.operation) = {effect: EFFECT_CLASS_WRITE cli_name: "confirm-drifted-native-analysis" mcp: MCP_EXPOSURE_TOOL};
+  }
+  // Confirms the candidate output of a namespace without a trusted baseline as its new baseline, bound to the
+  // candidate and evidence the status reports; a repeat of the completed confirmation changes nothing.
+  rpc ConfirmRecoveredNativeAnalysis(ConfirmRecoveredNativeAnalysisRequest) returns (ConfirmRecoveredNativeAnalysisResponse) {
+    option idempotency_level = IDEMPOTENT;
+    option (precision.registry.v1.operation) = {effect: EFFECT_CLASS_WRITE cli_name: "confirm-recovered-native-analysis" mcp: MCP_EXPOSURE_TOOL};
+  }
+  // Recomputes selected requests with independent results and any global stop.
+  rpc RecomputeSelectedAnalysisWithResponseBudget(RecomputeSelectedAnalysisRequest) returns (RecomputeSelectedAnalysisResponse) {
+    option idempotency_level = IDEMPOTENT;
+    option (precision.registry.v1.operation) = {effect: EFFECT_CLASS_WRITE cli_name: "recompute-selected-analysis" mcp: MCP_EXPOSURE_TOOL long_running: true};
+  }
+}

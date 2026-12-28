@@ -1,0 +1,126 @@
+syntax = "proto3";
+package precision.abi.v1;
+
+import "buf/validate/validate.proto";
+import "precision/registry/v1/registry.proto";
+
+// General-purpose register identities in IA-32.
+enum X86GeneralRegister32 {
+  // Not declared.
+  X86_GENERAL_REGISTER32_UNSPECIFIED = 0;
+  // Accumulator.
+  X86_GENERAL_REGISTER32_EAX = 1;
+  // Count register.
+  X86_GENERAL_REGISTER32_ECX = 2;
+  // Data register.
+  X86_GENERAL_REGISTER32_EDX = 3;
+  // Base register.
+  X86_GENERAL_REGISTER32_EBX = 4;
+  // Stack pointer.
+  X86_GENERAL_REGISTER32_ESP = 5;
+  // Frame pointer.
+  X86_GENERAL_REGISTER32_EBP = 6;
+  // Source index.
+  X86_GENERAL_REGISTER32_ESI = 7;
+  // Destination index.
+  X86_GENERAL_REGISTER32_EDI = 8;
+}
+
+// Architectural register identity, with logical x87 stack indices.
+message X86Register {
+  // Register bank and its member.
+  oneof register {
+    option (buf.validate.oneof).required = true;
+    // General-purpose register.
+    X86GeneralRegister32 general = 1 [(buf.validate.field).enum = {defined_only: true, not_in: [0]}];
+    // Logical x87 stack index.
+    uint32 floating_point = 2;
+    // MMX bank index.
+    uint32 mmx = 3;
+    // XMM bank index.
+    uint32 xmm = 4;
+  }
+}
+
+// Checked nonempty slice of an architectural register.
+message RegisterSlice {
+  // Register containing the bits.
+  X86Register register = 1 [(buf.validate.field).required = true];
+  // First bit, counted from the least-significant end.
+  uint64 offset = 2;
+  // Nonzero bit count.
+  uint64 size = 3 [(buf.validate.field).uint64.gt = 0];
+}
+
+// Stack range anchored to the stack pointer at function entry.
+message StackLocation {
+  // Signed byte displacement from the entry stack pointer.
+  sint64 offset = 1;
+  // Nonzero bit count.
+  uint64 size = 2 [(buf.validate.field).uint64.gt = 0];
+}
+
+// Known mapping of a contiguous piece of a value.
+message StoragePiece {
+  // First value bit, counted from the least-significant end.
+  uint64 value_offset = 1;
+  // Physical location of this piece.
+  oneof location {
+    option (buf.validate.oneof).required = true;
+    // Register bits.
+    RegisterSlice register = 2;
+    // Entry-stack bits.
+    StackLocation stack = 3;
+  }
+}
+
+// Canonical known storage of a value; gaps represent unavailable bits.
+message ValueStorage {
+  // Full value width in bits, including unavailable bits.
+  uint64 size = 1 [(buf.validate.field).uint64.gt = 0];
+  // Ordered known pieces, without overlap.
+  repeated StoragePiece pieces = 2;
+}
+
+// Storage of one parameter.
+message ParameterStorage {
+  // Zero-based parameter identity.
+  uint32 index = 1;
+  // Known value bits and their locations.
+  ValueStorage storage = 2 [(buf.validate.field).required = true];
+}
+
+// Storage of one output, including secondary returns.
+message ReturnStorage {
+  // Zero-based output identity.
+  uint32 index = 1;
+  // Known value bits and their locations.
+  ValueStorage storage = 2 [(buf.validate.field).required = true];
+}
+
+// One independently arbitrated calling-convention assertion.
+message ConventionAssertion {
+  // The asserted component.
+  oneof assertion {
+    option (buf.validate.oneof).required = true;
+    // Descriptive label, without implicit storage assignments.
+    string label = 1 [
+      (precision.registry.v1.text_origin) = TEXT_ORIGIN_RECORD,
+      (buf.validate.field).string = {min_len: 1, max_bytes: 256}
+    ];
+    // Parameter storage.
+    ParameterStorage parameter = 2;
+    // Output storage.
+    ReturnStorage return = 3;
+    // Callee cleanup bytes beyond the return address; zero is meaningful.
+    uint64 stack_cleanup = 4;
+  }
+}
+
+// Convention assertion and every supporting claim.
+message ConventionSupport {
+  // Typed assertion.
+  ConventionAssertion assertion = 1;
+  // Supporting claim identifiers, sorted.
+  repeated string claims = 2 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT];
+}

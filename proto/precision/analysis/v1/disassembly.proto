@@ -1,0 +1,19 @@
+syntax = "proto3";
+
+// One instruction as every answer that shows code writes it.
+package precision.analysis.v1;
+
+import "precision/registry/v1/registry.proto";
+
+// One decoded instruction, or one byte that starts none.
+message InstructionLine {
+  // Virtual address of the first byte.
+  uint64 address = 1;
+  // The encoded bytes.
+  bytes bytes = 2 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_PROGRAM];
+  // The mnemonic and the operands, or `db` and the value of a byte that starts no instruction.
+  string text = 3 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT];
+  // The semantic tokens of the text in the relative encoding of LSP 3.18, the text being the only line.
+  // The legend of the answer names their types and modifiers.
+  repeated uint32 tokens = 4;
+}

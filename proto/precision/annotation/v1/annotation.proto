@@ -1,0 +1,1602 @@
+syntax = "proto3";
+
+// Names and comments of the elements of an input, the conflicts between the claims about them, and the undo of the
+// changes made.
+//
+// A rename or a comment is a claim: it is recorded with the attribution of its author, it competes with the other
+// claims about the same element, and it can be undone.
+package precision.annotation.v1;
+
+import "precision/abi/v1/abi.proto";
+import "precision/types/v1/types.proto";
+import "buf/validate/validate.proto";
+import "precision/location/v1/location.proto";
+import "precision/registry/v1/registry.proto";
+import "precision/pagination/v1/pagination.proto";
+
+// What recording a change gave.
+message ChangeReceipt {
+  // Identifier of the claim the change recorded: the SHA-256 of its content in lowercase hexadecimal.
+  string claim_id = 1 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT];
+  // Number of the entry of the journal that holds the change.
+  uint64 sequence = 2;
+}
+
+// Exactly one binary address or independent semantic type.
+message SubjectRef {
+  // Typed subject identity without a fabricated address.
+  oneof subject {
+    option (buf.validate.oneof).required = true;
+    // Address within an identified image stage.
+    precision.location.v1.ElementRef address = 1;
+    // Independent source-scoped type identity.
+    precision.types.v1.TypeRef type = 2;
+  }
+}
+
+// Retracts one decision owned by the recorded request identity.
+message RetractClaimRequest {
+  // Subject retaining the assertion.
+  SubjectRef subject = 1 [(buf.validate.field).required = true];
+  // Exact canonical claim identity.
+  string claim_id = 2 [(buf.validate.field).string = {len: 64, pattern: "^[0-9a-f]{64}$"}];
+}
+
+// Durable owned retraction receipt.
+message RetractClaimResponse {
+  // Retracted claim and journal position; repetition preserves the last position.
+  ChangeReceipt receipt = 1;
+}
+
+// Records an attributed decision for one independently arbitrated fact.
+message DecideFactRequest {
+  // Address or independent semantic type.
+  SubjectRef subject = 1 [(buf.validate.field).required = true];
+  // Typed assertion; identity and source come from the request context.
+  ClaimValue value = 2 [(buf.validate.field).required = true];
+}
+
+// Durable decision receipt, preserving retained superseded assertions.
+message DecideFactResponse {
+  // Decided claim and journal position.
+  ChangeReceipt receipt = 1;
+}
+
+// Mechanism combining independently arbitrated assertions.
+enum PolicyCombiner {
+  // No mechanism selected.
+  POLICY_COMBINER_UNSPECIFIED = 0;
+  // One primary name with retained aliases.
+  POLICY_COMBINER_PRIMARY_WITH_ALIASES = 1;
+  // Every comment grouped by source.
+  POLICY_COMBINER_KEEP_ALL = 2;
+  // Return property with applicable return refutations.
+  POLICY_COMBINER_REFUTABLE_RETURN = 3;
+  // One scalar value or an unresolved evidence tie.
+  POLICY_COMBINER_PICK_ONE = 4;
+  // Per-member provenance with retained closure evidence.
+  POLICY_COMBINER_PROVENANCE_UNION = 5;
+}
+
+// One ordered source priority with an optional exact evidence restriction.
+message PolicyRankEntry {
+  // Source class admitted by this priority.
+  SourceClass source = 1 [(buf.validate.field).enum = {defined_only: true, not_in: [0]}];
+  // Absent admits every evidence class; explicit unspecified is invalid.
+  optional EvidenceClass evidence = 2 [(buf.validate.field).enum = {defined_only: true, not_in: [0]}];
+}
+
+// Complete policy for one independently arbitrated assertion family.
+message KindArbitrationPolicy {
+  // Mechanism compatible with the selected fact kind.
+  PolicyCombiner combiner = 1 [(buf.validate.field).enum = {defined_only: true, not_in: [0]}];
+  // Highest priority first; empty excludes automatic sources while preserving human pins.
+  repeated PolicyRankEntry ranking = 2;
+}
+
+// One whole kind or one complete subject/component slot.
+message PolicyTarget {
+  // Exact scope of the decision.
+  oneof target {
+    option (buf.validate.oneof).required = true;
+    // Every subject/component of this kind.
+    FactKind kind = 1 [(buf.validate.field).enum = {defined_only: true, not_in: [0]}];
+    // Independently arbitrated subject and component.
+    FactRef fact = 2;
+  }
+}
+
+// Project base row before attributed overrides.
+message PolicyBaseRow {
+  // Independently arbitrated assertion family.
+  FactKind kind = 1;
+  // Complete base mechanism and priorities.
+  KindArbitrationPolicy policy = 2;
+}
+
+// Retained policy decision with the identity recorded when it was made.
+message ArbitrationPolicyOverride {
+  // Exact kind or component scope.
+  PolicyTarget target = 1;
+  // Decided mechanism and priorities.
+  KindArbitrationPolicy policy = 2;
+  // Original tracked human decider.
+  TrackedAttribution decided_by = 3;
+}
+
+// Exact retained-source filters; absent optional fields select every matching value.
+message SourceSelector {
+  // Required provenance class.
+  SourceClass source = 1 [(buf.validate.field).enum = {defined_only: true, not_in: [0]}];
+  // Exact stable producer identity.
+  optional string producer = 2 [
+    (precision.registry.v1.text_origin) = TEXT_ORIGIN_RECORD,
+    (buf.validate.field).string = {min_len: 1, max_bytes: 128}
+  ];
+  // Exact version, independently selectable from the producer name.
+  optional string version = 3 [
+    (precision.registry.v1.text_origin) = TEXT_ORIGIN_RECORD,
+    (buf.validate.field).string = {min_len: 1, max_bytes: 64}
+  ];
+  // Optional whole-kind or complete fact component scope.
+  PolicyTarget target = 4;
+}
+
+// Activation applied before ranking and constraint contribution.
+enum SourceActivation {
+  SOURCE_ACTIVATION_UNSPECIFIED = 0;
+  SOURCE_ACTIVATION_ENABLED = 1;
+  SOURCE_ACTIVATION_DISABLED = 2;
+}
+
+// Original retained source decision and tracked human decider.
+message SourceActivationOverride {
+  // Exact source assertions addressed by the decision.
+  SourceSelector selector = 1;
+  // Decided activation state.
+  SourceActivation activation = 2;
+  // Original tracked human decider.
+  TrackedAttribution decided_by = 3;
+}
+
+// Records a human source control; attribution comes from the request context.
+message SetSourceActivationRequest {
+  // Required source class with optional exact filters.
+  SourceSelector selector = 1 [(buf.validate.field).required = true];
+  // Required activation decision.
+  SourceActivation activation = 2 [(buf.validate.field).enum = {defined_only: true, not_in: [0]}];
+}
+// Durable attributed source-control receipt.
+message SetSourceActivationResponse {
+  // Journal position; repeated current decisions are idempotent.
+  ChangeReceipt receipt = 1;
+}
+
+// Complete current base rows and retained override history.
+message ArbitrationPolicy {
+  // Every fact kind in stable kind order.
+  repeated PolicyBaseRow base_rows = 1;
+  // Retained decisions in their journal application order.
+  repeated ArbitrationPolicyOverride overrides = 2;
+  // Retained source controls in their original application order.
+  repeated SourceActivationOverride source_overrides = 3;
+}
+
+// Reads the current project arbitration policy.
+message GetArbitrationPolicyRequest {}
+// Complete typed arbitration policy.
+message GetArbitrationPolicyResponse {
+  // Base rows and every retained attributed override.
+  ArbitrationPolicy policy = 1;
+}
+
+// Records one human policy decision; attribution comes from the request context.
+message OverrideArbitrationPolicyRequest {
+  // Whole kind or complete subject/component slot.
+  PolicyTarget target = 1 [(buf.validate.field).required = true];
+  // Ordered sources and compatible combiner.
+  KindArbitrationPolicy policy = 2 [(buf.validate.field).required = true];
+}
+// Durable attributed policy receipt.
+message OverrideArbitrationPolicyResponse {
+  // Journal position; identical current decisions are idempotent.
+  ChangeReceipt receipt = 1;
+}
+
+// Reads all retained assertions of one subject, including retracted records.
+message GetClaimsRequest {
+  // Address or independent semantic type.
+  SubjectRef subject = 1 [(buf.validate.field).required = true];
+}
+
+// Full retained claim records in canonical identity order.
+message GetClaimsResponse {
+  // Active and retracted assertions with complete retained provenance.
+  repeated ClaimRecord claims = 1;
+}
+
+// Complete independently arbitrated fact identity.
+message FactRef {
+  // Address or independent semantic type.
+  SubjectRef subject = 1 [(buf.validate.field).required = true];
+  // Assertion family.
+  FactKind kind = 2 [(buf.validate.field).enum = {defined_only: true, not_in: [0]}];
+  // Independent property, absent for a whole-subject slot.
+  optional FactComponent component = 3;
+}
+
+// Canonical discontiguous asserted function coverage.
+message FunctionBodyAssertion {
+  // Sorted nonempty coverage ranges.
+  repeated precision.location.v1.StagedRange ranges = 1 [(buf.validate.field).repeated.min_items = 1];
+}
+
+// Whether an asserted set excludes unlisted members.
+enum SetExtent {
+  // Not declared.
+  SET_EXTENT_UNSPECIFIED = 0;
+  // Listed members only; other members remain possible.
+  SET_EXTENT_OPEN = 1;
+  // Listed members form the complete set.
+  SET_EXTENT_CLOSED = 2;
+}
+
+// Target membership and completeness, independent of a table layout.
+message TargetSetAssertion {
+  // Canonically sorted destinations.
+  repeated precision.location.v1.StagedAddress members = 1;
+  // Open or complete membership evidence.
+  SetExtent extent = 2 [(buf.validate.field).enum = {defined_only: true, not_in: [0]}];
+}
+
+// One explicit typed reference addition or removal.
+message ReferenceAssertion {
+  // Call, jump or data relation.
+  CrossReferenceKind kind = 1 [(buf.validate.field).enum = {defined_only: true, not_in: [0]}];
+  // Destination within the originating image stage.
+  precision.location.v1.StagedAddress target = 2 [(buf.validate.field).required = true];
+  // Included or excluded membership.
+  ReferenceMembership membership = 3 [(buf.validate.field).enum = {defined_only: true, not_in: [0]}];
+}
+
+// Explicit membership of one reference.
+enum ReferenceMembership {
+  // Not declared.
+  REFERENCE_MEMBERSHIP_UNSPECIFIED = 0;
+  // Asserted member.
+  REFERENCE_MEMBERSHIP_INCLUDED = 1;
+  // Explicitly excluded member.
+  REFERENCE_MEMBERSHIP_EXCLUDED = 2;
+}
+
+// Complete-entry storage and interpretation of one branch table.
+message SwitchLayoutAssertion {
+  // Table storage.
+  precision.location.v1.StagedRange storage = 1 [(buf.validate.field).required = true];
+  // Nonzero entry width in bytes.
+  uint64 entry_size = 2 [(buf.validate.field).uint64.gt = 0];
+  // Absolute destination or signed displacement from a base.
+  oneof encoding {
+    option (buf.validate.oneof).required = true;
+    // Absolute unsigned addresses.
+    bool absolute = 3 [(buf.validate.field).bool.const = true];
+    // Explicit base for signed relative entries.
+    precision.location.v1.StagedAddress relative_base = 4;
+  }
+}
+
+// One true name and its primary or alias role.
+message NameAssertion {
+  // Exact symbol name.
+  string name = 1 [
+    (precision.registry.v1.text_origin) = TEXT_ORIGIN_RECORD,
+    (buf.validate.field).string = {min_len: 1, max_bytes: 4096}
+  ];
+  // Independent primary-name decision or retained alias.
+  NameRole role = 2 [(buf.validate.field).enum = {defined_only: true, not_in: [0]}];
+}
+
+// Primary-name competition versus alias retention.
+enum NameRole {
+  // Not declared.
+  NAME_ROLE_UNSPECIFIED = 0;
+  // Competes to be the primary name.
+  NAME_ROLE_PRIMARY = 1;
+  // Retained true alias.
+  NAME_ROLE_ALIAS = 2;
+}
+
+// Asserted return behavior, distinct from an observation of non-return.
+enum ReturnBehavior {
+  // Not declared.
+  RETURN_BEHAVIOR_UNSPECIFIED = 0;
+  // At least one execution can return.
+  RETURN_BEHAVIOR_RETURNS = 1;
+  // No execution returns.
+  RETURN_BEHAVIOR_DOES_NOT_RETURN = 2;
+}
+
+// Exhaustive typed retained assertion payload.
+message ClaimValue {
+  // The assertion family determines its independently arbitrated component.
+  oneof value {
+    option (buf.validate.oneof).required = true;
+    // Data assignment or independent definition property.
+    precision.types.v1.DataTypeAssertion data_type = 1;
+    // Address-bound prototype property.
+    precision.types.v1.PrototypeAssertion prototype = 2;
+    // Independent ABI component.
+    precision.abi.v1.ConventionAssertion calling_convention = 3;
+    // Table storage and encoding.
+    SwitchLayoutAssertion switch_layout = 4;
+    // Switch destinations.
+    TargetSetAssertion switch_targets = 5;
+    // One explicit typed edge.
+    ReferenceAssertion cross_reference = 6;
+    // Call destinations.
+    TargetSetAssertion call_targets = 7;
+    // Primary or alias name.
+    NameAssertion name = 8;
+    // Exact comment text.
+    string comment = 9 [
+      (precision.registry.v1.text_origin) = TEXT_ORIGIN_RECORD,
+      (buf.validate.field).string = {min_len: 1, max_bytes: 65536}
+    ];
+    // Discontiguous coverage.
+    FunctionBodyAssertion function_boundaries = 10;
+    // Asserted return property.
+    ReturnBehavior no_return = 11 [(buf.validate.field).enum = {defined_only: true, not_in: [0]}];
+  }
+}
+
+// Origin of a recorded decision.
+enum DecisionOrigin {
+  // Not retained or not declared.
+  DECISION_ORIGIN_UNSPECIFIED = 0;
+  // Human decision.
+  DECISION_ORIGIN_HUMAN = 1;
+  // Language-model decision.
+  DECISION_ORIGIN_LLM = 2;
+}
+
+// Declared language-model participation, including an absent model name.
+message LlmParticipation {
+  // Exact model, absent when not declared.
+  optional string model = 1 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_RECORD];
+  // Human or model decision.
+  DecisionOrigin decision_origin = 2;
+}
+
+// Complete retained attribution tuple.
+message CompleteAttribution {
+  // Recording surface.
+  string client = 1 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_RECORD];
+  // Recorded author.
+  string author = 2 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_RECORD];
+  // Presence is explicit even when the model is undeclared.
+  optional LlmParticipation llm = 3;
+}
+
+// Reduced tuple without author or model identity.
+message ReducedAttribution {
+  // Recording surface.
+  string client = 1 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_RECORD];
+  // Human or model decision.
+  DecisionOrigin decision_origin = 2;
+}
+
+// Minimal tuple retaining only the recording surface.
+message MinimalAttribution {
+  // Recording surface.
+  string client = 1 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_RECORD];
+}
+
+// Exactly the identity fields retained by the configured tracking level.
+message TrackedAttribution {
+  // Tracking levels cannot fabricate discarded fields.
+  oneof level {
+    // Every recorded field.
+    CompleteAttribution complete = 1;
+    // Client and decision origin.
+    ReducedAttribution reduced = 2;
+    // Client only.
+    MinimalAttribution minimal = 3;
+  }
+}
+
+// Image bytes and stage asserted by the original producer.
+message ClaimImageAnchor {
+  // Exact source byte identity.
+  string input = 1 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT];
+  // Stage of those source bytes.
+  precision.location.v1.ImageStage stage = 2;
+}
+
+// Retained journal status, independent of computed arbitration standing.
+enum ClaimStatus {
+  // Not declared.
+  CLAIM_STATUS_UNSPECIFIED = 0;
+  // Available for applicability and ranking.
+  CLAIM_STATUS_ACTIVE = 1;
+  // Withdrawn assertion retained for history and undo.
+  CLAIM_STATUS_RETRACTED = 2;
+}
+
+// Complete retained assertion and provenance; never a computed replacement value.
+message ClaimRecord {
+  // Canonical content-derived identifier.
+  string id = 1 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT];
+  // Complete independently arbitrated slot.
+  FactRef fact = 2;
+  // Exact typed assertion.
+  ClaimValue value = 3;
+  // Producer-declared source class.
+  SourceClass source = 4;
+  // Stable producer identity.
+  string producer = 5 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_RECORD];
+  // Exact producer version.
+  string producer_version = 6 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_RECORD];
+  // Only the fields retained at recording time.
+  TrackedAttribution attribution = 7;
+  // Recorded evidence class before applicability downgrades.
+  EvidenceClass evidence = 8;
+  // Explicit or inferred source image; absent for unanchored independent types.
+  optional ClaimImageAnchor anchor = 9;
+  // Producer's recorded reason.
+  optional string detail = 10 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_RECORD];
+  // Fact slots this claim individually derives from, sorted.
+  // Empty defers to the owning namespace's read certificate.
+  repeated FactRef dependencies = 11;
+  // Retained active or retracted status.
+  ClaimStatus status = 12;
+  // Explicit examined assertions superseded by this human decision.
+  optional ClaimDecision decision = 13;
+}
+
+// Causal scope retained with an explicit human resolution assertion.
+message ClaimDecision {
+  // Exact examined conflict identity.
+  string conflict = 1 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT];
+  // Canonically ordered identities of deliberately superseded assertions.
+  repeated string predecessors = 2 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT];
+  // Exact disputed membership; absent for a complete fact component.
+  optional ConflictMemberIdentity member = 3;
+  // Original coherent view and qualified witnesses examined by the human.
+  optional ExaminedAnalysis analysis = 4;
+}
+
+// Coherent canonical, derived and selected view within one store incarnation.
+message AnalysisRevision {
+  // Actual canonical journal position, including zero before any entry.
+  uint64 canonical = 1;
+  // Exact store incarnation identity.
+  string incarnation = 2 [
+    (precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT,
+    (buf.validate.field).string = {len: 64, pattern: "^[0-9a-f]{64}$"}
+  ];
+  // Actual derived publication position.
+  uint64 derived = 3;
+  // Exact selected analysis view identity.
+  string view = 4 [
+    (precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT,
+    (buf.validate.field).string = {len: 64, pattern: "^[0-9a-f]{64}$"}
+  ];
+}
+
+// Original evidence retained for a human review; this record grants no publication authority.
+message ExaminedAnalysis {
+  // Actual coherent view examined before the canonical decision.
+  AnalysisRevision revision = 1 [(buf.validate.field).required = true];
+  // Every examined selected qualified owner, in namespace identity order.
+  repeated ExaminedNamespace namespaces = 2 [(buf.validate.field).repeated.min_items = 1];
+}
+
+// Complete original execution evidence for one immutable producer recipe.
+message ExaminedNamespace {
+  // Semantic recipe and scope identity; the realisation is not part of it.
+  string namespace_id = 1 [
+    (precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT,
+    (buf.validate.field).string = {len: 64, pattern: "^[0-9a-f]{64}$"}
+  ];
+  // Original accepted execution view, without relabeling after publication.
+  AnalysisRevision read_revision = 2 [(buf.validate.field).required = true];
+  // Complete original semantic read certificate.
+  repeated AnalysisReadObservation reads = 3;
+  // Original positively qualified backed instruction references.
+  repeated QualifiedInstructionReference references = 4;
+  // Address of the stored evidence holding this namespace; empty for the inline form of fields 3 and 4.
+  string evidence_address = 5 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT];
+  // Digest of the realisation that produced the examined evidence, as history; empty for the inline form.
+  string realisation = 6 [
+    (precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT,
+    (buf.validate.field).string.pattern = "^([0-9a-f]{64})?$"
+  ];
+}
+
+// Content of one examined namespace as held in an evidence chunk; it carries no realisation.
+message NamespaceEvidence {
+  // Semantic recipe and scope identity; the realisation is not part of it.
+  string namespace_id = 1 [
+    (precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT,
+    (buf.validate.field).string = {len: 64, pattern: "^[0-9a-f]{64}$"}
+  ];
+  // Stored-byte address of the evidence set holding this record.
+  string evidence_address = 2 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT];
+  // Complete original semantic read certificate.
+  repeated AnalysisReadObservation reads = 3;
+  // Original positively qualified backed instruction references.
+  repeated QualifiedInstructionReference references = 4;
+}
+
+// Exact outcome witnessed for one complete semantic selector.
+message AnalysisReadObservation {
+  // Actual consulted query, including negative and enumeration reads.
+  AnalysisReadSelector selector = 1 [(buf.validate.field).required = true];
+  // Complete semantic outcome identity.
+  string witness = 2 [
+    (precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT,
+    (buf.validate.field).string = {len: 64, pattern: "^[0-9a-f]{64}$"}
+  ];
+}
+
+// Complete neutral query identity, independent of whether any claim was emitted.
+message AnalysisReadSelector {
+  oneof query {
+    option (buf.validate.oneof).required = true;
+    // Exact independently arbitrated fact slot.
+    FactRef fact = 1;
+    // Complete matching key set and effective outcomes.
+    AnalysisEnumerationRead enumeration = 2;
+    // Actual runtime query without an admitted file-image mapping.
+    AnalysisUnmappedRead unmapped = 3;
+    // Exact upstream owner, status and certificate observation.
+    string upstream_namespace = 4 [
+      (precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT,
+      (buf.validate.field).string = {len: 64, pattern: "^[0-9a-f]{64}$"}
+    ];
+    // Explicit configured-view query.
+    bool selection = 5 [(buf.validate.field).bool.const = true];
+    // Explicit arbitration-policy query.
+    bool policy = 6 [(buf.validate.field).bool.const = true];
+  }
+}
+
+// Exact enumeration filters, preserving absent input and stage independently.
+message AnalysisEnumerationRead {
+  // Source input filter, absent for every input.
+  optional string input = 1 [
+    (precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT,
+    (buf.validate.field).string = {len: 64, pattern: "^[0-9a-f]{64}$"}
+  ];
+  // Image stage filter, absent for every stage.
+  optional precision.location.v1.ImageStage stage = 2 [(buf.validate.field).enum = {defined_only: true, not_in: [0]}];
+  // Independently selected property family.
+  FactKind kind = 3 [(buf.validate.field).enum = {defined_only: true, not_in: [0]}];
+}
+
+// Actual unmapped runtime property query with its immutable mapping witness.
+message AnalysisUnmappedRead {
+  // Exact loaded input identity.
+  string input = 1 [
+    (precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT,
+    (buf.validate.field).string = {len: 64, pattern: "^[0-9a-f]{64}$"}
+  ];
+  // Actual runtime query address, including zero.
+  uint64 address = 2;
+  // Complete immutable mapping identity.
+  string mapping = 3 [
+    (precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT,
+    (buf.validate.field).string = {len: 64, pattern: "^[0-9a-f]{64}$"}
+  ];
+  // Independently queried property family.
+  FactKind kind = 4 [(buf.validate.field).enum = {defined_only: true, not_in: [0]}];
+}
+
+// Original backed instruction relation, without independent qualification authority.
+message QualifiedInstructionReference {
+  // Exact source input identity.
+  string input = 1 [
+    (precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT,
+    (buf.validate.field).string = {len: 64, pattern: "^[0-9a-f]{64}$"}
+  ];
+  // Actual runtime instruction address.
+  uint64 instruction = 2;
+  // Exact admitted source stage and position.
+  precision.location.v1.StagedAddress source = 3 [(buf.validate.field).required = true];
+  // Exact admitted target stage and position.
+  precision.location.v1.StagedAddress target = 4 [(buf.validate.field).required = true];
+  // Actual decoded call, jump or data relation.
+  CrossReferenceKind kind = 5 [(buf.validate.field).enum = {defined_only: true, not_in: [0]}];
+  // Complete original backed bytes under the configured retained-record bounds.
+  bytes instruction_bytes = 6 [
+    (precision.registry.v1.text_origin) = TEXT_ORIGIN_PROGRAM,
+    (buf.validate.field).bytes.min_len = 1
+  ];
+}
+
+// Complete membership identity, independent of an assertion's inclusion value.
+message ConflictMemberIdentity {
+  oneof member {
+    // Destination in a call-target fact.
+    precision.location.v1.StagedAddress call_target = 1;
+    // Destination in a switch-target fact.
+    precision.location.v1.StagedAddress switch_target = 2;
+    // Typed reference edge.
+    CrossReferenceIdentity cross_reference = 3;
+  }
+}
+
+// Reference destination and relation kind, without an asserted membership.
+message CrossReferenceIdentity {
+  // Call, jump or data relation.
+  CrossReferenceKind kind = 1;
+  // Exact stage-qualified destination.
+  precision.location.v1.StagedAddress target = 2;
+}
+
+// Reads the complete resolved fact slots of one subject.
+message GetFactsRequest {
+  // Address or independent semantic type.
+  SubjectRef subject = 1 [(buf.validate.field).required = true];
+}
+
+// Independent resolved slots in canonical fact order.
+message GetFactsResponse {
+  // Values, contenders and retained claim standings.
+  repeated ResolvedFact facts = 1;
+}
+
+// One asserted scalar value and every agreeing supporting claim.
+message AssertionSupport {
+  // Typed scalar assertion, retaining its fact family.
+  ClaimValue value = 1;
+  // Canonical claim identifiers.
+  repeated string claims = 2 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT];
+}
+
+// Incompatible equal-ranked values with no invented winner.
+message AssertionContenders {
+  // Values and their individual agreeing support.
+  repeated AssertionSupport candidates = 1;
+}
+
+// Explicit absence, one effective value or unresolved contenders.
+message ScalarResolution {
+  // Exactly one computed resolution state.
+  oneof state {
+    // No applicable ranked assertion remains.
+    bool absent = 1;
+    // Effective assertion and every agreeing claim.
+    AssertionSupport resolved = 2;
+    // Tied assertions; none is selected.
+    AssertionContenders unresolved = 3;
+  }
+}
+
+// One independently resolved convention component and known common bits.
+message ConventionResolution {
+  // Chosen, absent or tied assertion.
+  ScalarResolution assertion = 1;
+  // Exact mapping shared by tied storage assertions; not a chosen convention.
+  optional StorageSupport common_storage = 2;
+}
+
+// Partial or complete ABI storage with every supporting claim.
+message StorageSupport {
+  // Exact known value-bit to physical-storage mapping.
+  precision.abi.v1.ValueStorage storage = 1;
+  // Claims supporting these common bits.
+  repeated string claims = 2 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT];
+}
+
+// One included or excluded membership and its supporting claims.
+message MembershipSupport {
+  // Positive or negative membership assertion.
+  ReferenceMembership membership = 1;
+  // Canonical claim identifiers.
+  repeated string claims = 2 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT];
+}
+
+// Equally ranked positive and negative membership evidence.
+message MembershipContenders {
+  // Every tied membership and its support.
+  repeated MembershipSupport candidates = 1;
+}
+
+// Per-member arbitration without collapsing unresolved evidence.
+message MembershipResolution {
+  // Exactly one computed membership state.
+  oneof state {
+    // No applicable ranked assertion remains.
+    bool absent = 1;
+    // Included or excluded member and its support.
+    MembershipSupport resolved = 2;
+    // No effective membership decision.
+    MembershipContenders unresolved = 3;
+  }
+}
+
+// One proposed destination and its full membership outcome.
+message TargetMemberResolution {
+  // Exact destination and image stage.
+  precision.location.v1.StagedAddress target = 1;
+  // Included, excluded, absent or unresolved evidence.
+  MembershipResolution membership = 2;
+}
+
+// Every proposed destination and intact completeness certificates.
+message TargetSetResolution {
+  // Canonically ordered members, including exclusions and ties.
+  repeated TargetMemberResolution entries = 1;
+  // Intact claims certifying the complete resolved set; empty means open.
+  repeated string closed_by = 2 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT];
+}
+
+// One typed reference and its full membership outcome.
+message ReferenceMemberResolution {
+  // Call, jump or data relation.
+  CrossReferenceKind kind = 1;
+  // Exact destination and image stage.
+  precision.location.v1.StagedAddress target = 2;
+  // Included, excluded, absent or unresolved evidence.
+  MembershipResolution membership = 3;
+}
+
+// Explicit reference memberships; no implied whole-set exclusion.
+message ReferenceSetResolution {
+  // Canonically ordered references, including exclusions and ties.
+  repeated ReferenceMemberResolution entries = 1;
+  // Intact closure evidence, if the resolver provides any.
+  repeated string closed_by = 2 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT];
+}
+
+// Primary-name arbitration and independently retained aliases.
+message NameResolution {
+  // Absent, resolved or tied primary.
+  PrimaryNameState state = 1;
+  // Effective primary, present only when resolved.
+  optional NameSupport primary = 2;
+  // Equally ranked primary candidates.
+  repeated NameSupport candidates = 3;
+  // Retained true names independent of primary competition.
+  repeated NameSupport aliases = 4;
+}
+
+// All retained effective comments, grouped by source.
+message CommentResolution {
+  // Source-priority groups with exact claim support.
+  repeated CommentGroup groups = 1;
+}
+
+// Computed disposition of a retained claim in one fact slot.
+enum ClaimStanding {
+  // Not declared.
+  CLAIM_STANDING_UNSPECIFIED = 0;
+  // Supports the effective value, alias or comment.
+  CLAIM_STANDING_EFFECTIVE = 1;
+  // Only part of its asserted membership remains effective.
+  CLAIM_STANDING_PARTIALLY_EFFECTIVE = 2;
+  // Applicable but overruled by higher-ranked evidence.
+  CLAIM_STANDING_OVERRULED = 3;
+  // Equal-ranked unresolved evidence.
+  CLAIM_STANDING_TIED = 4;
+  // Input or source image anchor does not apply.
+  CLAIM_STANDING_INAPPLICABLE = 5;
+  // No eligible policy rank.
+  CLAIM_STANDING_UNRANKED = 6;
+  // Retained withdrawn assertion.
+  CLAIM_STANDING_RETRACTED = 7;
+  // Applicable retained assertion disabled by an attributed source control.
+  CLAIM_STANDING_DISABLED = 8;
+}
+
+// One retained claim's computed disposition.
+message ClaimDisposition {
+  // Canonical retained claim identifier.
+  string claim_id = 1 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT];
+  // Complete resolver standing.
+  ClaimStanding standing = 2;
+}
+
+// Full independently resolved slot, with all contender and claim evidence.
+message ResolvedFact {
+  // Subject, fact family and independent component.
+  FactRef fact = 1;
+  // Family-specific complete computed value.
+  oneof value {
+    // Data, prototype, layout, boundary or return-property scalar.
+    ScalarResolution scalar = 2;
+    // Independent convention component and common tied storage.
+    ConventionResolution convention = 3;
+    // Call or switch target membership.
+    TargetSetResolution targets = 4;
+    // Typed reference membership.
+    ReferenceSetResolution references = 5;
+    // Primary name, ties and aliases.
+    NameResolution names = 6;
+    // Source-grouped comments.
+    CommentResolution comments = 7;
+  }
+  // Every retained claim, including withdrawn and inapplicable assertions.
+  repeated ClaimDisposition standings = 8;
+}
+
+// Gives an element a name.
+message RenameFunctionRequest {
+  // The element to name.
+  precision.location.v1.ElementRef element = 1;
+  // The name.
+  string new_name = 2 [(buf.validate.field).string = {min_len: 1, max_len: 4096}];
+}
+
+// The change that gave the name.
+message RenameFunctionResponse {
+  // The change.
+  ChangeReceipt receipt = 1;
+}
+
+// Writes a comment on an element.
+message CommentAddressRequest {
+  // The element to comment.
+  precision.location.v1.ElementRef element = 1;
+  // The comment.
+  string text = 2 [(buf.validate.field).string = {min_len: 1, max_len: 65536}];
+}
+
+// The change that wrote the comment.
+message CommentAddressResponse {
+  // The change.
+  ChangeReceipt receipt = 1;
+}
+
+// Undoes a change.
+message UndoRequest {
+  // Number of the entry of the journal to undo; absent to undo the most recent change.
+  optional uint64 sequence = 1;
+}
+
+// The change that undid.
+message UndoResponse {
+  // The change.
+  ChangeReceipt receipt = 1;
+}
+
+// Redoes a change that was undone.
+message RedoRequest {
+  // Number of the entry of the journal to redo; absent to redo the most recently undone change.
+  optional uint64 sequence = 1;
+}
+
+// The change that redid.
+message RedoResponse {
+  // The change.
+  ChangeReceipt receipt = 1;
+}
+
+// Who or what a claim comes from, from the most to the least trusted by default.
+enum SourceClass {
+  // Not declared.
+  SOURCE_CLASS_UNSPECIFIED = 0;
+  // A decision of a human.
+  SOURCE_CLASS_HUMAN_DECISION = 1;
+  // A decision of a language model.
+  SOURCE_CLASS_LLM_DECISION = 2;
+  // Debug information shipped with the input.
+  SOURCE_CLASS_DEBUG_INFORMATION = 3;
+  // Source code imported by the user.
+  SOURCE_CLASS_IMPORTED_SOURCE = 4;
+  // A type library.
+  SOURCE_CLASS_TYPE_LIBRARY = 5;
+  // A signature of a library function.
+  SOURCE_CLASS_LIBRARY_SIGNATURE = 6;
+  // A name taken from an import or an export.
+  SOURCE_CLASS_FOREIGN_IMPORT = 7;
+  // An observation of the running program.
+  SOURCE_CLASS_DYNAMIC_OBSERVATION = 8;
+  // A fact proved from the binary.
+  SOURCE_CLASS_BINARY_DERIVED_PROOF = 9;
+  // A heuristic of the analysis.
+  SOURCE_CLASS_ANALYSIS_HEURISTIC = 10;
+  // A suggestion of a language model, not yet decided.
+  SOURCE_CLASS_LLM_SUGGESTION = 11;
+}
+
+// How firmly a claim is tied to its element.
+enum EvidenceClass {
+  // Not declared.
+  EVIDENCE_CLASS_UNSPECIFIED = 0;
+  // The claim names the exact element.
+  EVIDENCE_CLASS_EXACT = 1;
+  // The claim was moved to the element from another build.
+  EVIDENCE_CLASS_REANCHORED = 2;
+  // The claim is tied to no particular element.
+  EVIDENCE_CLASS_UNANCHORED = 3;
+}
+
+// Asks what is known about an element.
+message GetAnnotationsRequest {
+  // The element.
+  precision.location.v1.ElementRef element = 1;
+}
+
+// A name with the claims that assert it.
+message NameSupport {
+  // The name.
+  string name = 1 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_RECORD];
+  // Identifiers of the claims that assert it.
+  repeated string claims = 2 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT];
+}
+
+// Where the choice of the primary name stands.
+enum PrimaryNameState {
+  // Not declared.
+  PRIMARY_NAME_STATE_UNSPECIFIED = 0;
+  // No live claim proposes a primary name.
+  PRIMARY_NAME_STATE_ABSENT = 1;
+  // One name won.
+  PRIMARY_NAME_STATE_RESOLVED = 2;
+  // Several names tie and none is effective.
+  PRIMARY_NAME_STATE_UNRESOLVED = 3;
+}
+
+// A comment with the claim that wrote it.
+message CommentEntry {
+  // Identifier of the claim.
+  string claim_id = 1 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT];
+  // The comment.
+  string text = 2 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_RECORD];
+  // How firmly the claim is tied to the element.
+  EvidenceClass evidence = 3;
+}
+
+// The comments of one source class.
+message CommentGroup {
+  // The source class.
+  SourceClass source_class = 1;
+  // The comments, in order.
+  repeated CommentEntry entries = 2;
+}
+
+// The names and the comments of an element after arbitration.
+message GetAnnotationsResponse {
+  // Where the choice of the primary name stands.
+  PrimaryNameState name_state = 1;
+  // The primary name, present when one name won.
+  optional NameSupport primary = 2;
+  // The names that tie, present when none won.
+  repeated NameSupport candidates = 3;
+  // The other names kept for the element.
+  repeated NameSupport aliases = 4;
+  // The comments, the best ranked group first.
+  repeated CommentGroup comments = 5;
+}
+
+// The kind of fact a conflict is about.
+enum FactKind {
+  // Not declared.
+  FACT_KIND_UNSPECIFIED = 0;
+  // The name of an element.
+  FACT_KIND_NAME = 1;
+  // A comment on an element.
+  FACT_KIND_COMMENT = 2;
+  // Whether a function can return to its caller.
+  FACT_KIND_NO_RETURN = 3;
+  // Discontiguous function coverage at an entry.
+  FACT_KIND_FUNCTION_BOUNDARIES = 4;
+  // Destinations asserted at one call site.
+  FACT_KIND_CALL_TARGETS = 5;
+  // Typed references originating at one element.
+  FACT_KIND_CROSS_REFERENCES = 6;
+  // Storage and interpretation of one branch table.
+  FACT_KIND_SWITCH_LAYOUT = 7;
+  // Destinations asserted at one indexed branch.
+  FACT_KIND_SWITCH_TARGETS = 8;
+  // Independent calling-convention components.
+  FACT_KIND_CALLING_CONVENTION = 9;
+  // Address-bound function prototypes.
+  FACT_KIND_PROTOTYPE = 10;
+  // Data assignments and independent type definitions.
+  FACT_KIND_DATA_TYPE = 11;
+}
+
+// The cause of a conflict.
+enum ConflictCategory {
+  // Not declared.
+  CONFLICT_CATEGORY_UNSPECIFIED = 0;
+  // An automatic claim contradicts a pinned human decision, which stands.
+  CONFLICT_CATEGORY_DECISION_CONTESTED = 1;
+  // Pinned human decisions propose incompatible values and nothing separates them.
+  CONFLICT_CATEGORY_HUMAN_DECISIONS_DISAGREE = 2;
+  // Claims disagree and either the policy chose or the evidence could not.
+  CONFLICT_CATEGORY_EVIDENCE_DISAGREEMENT = 3;
+  // An applicable observation or proof refutes an automatic assertion.
+  CONFLICT_CATEGORY_REFUTATION = 4;
+  // Effective facts violate a cross-fact consistency constraint.
+  CONFLICT_CATEGORY_CONSTRAINT_VIOLATION = 5;
+}
+
+// Where a conflict stands in its handling by humans.
+enum ConflictStatus {
+  // Not declared.
+  CONFLICT_STATUS_UNSPECIFIED = 0;
+  // Nobody has looked at it.
+  CONFLICT_STATUS_OPEN = 1;
+  // A human saw it and left it as it is.
+  CONFLICT_STATUS_ACKNOWLEDGED = 2;
+  // A human decision settled it.
+  CONFLICT_STATUS_RESOLVED = 3;
+  // A change of claims replaced it by another conflict or removed it.
+  CONFLICT_STATUS_SUPERSEDED = 4;
+}
+
+// How arbitration left the facts participating in a conflict.
+message ConflictOutcome {
+  // The policy chose a value, or the evidence could not separate the values.
+  oneof outcome {
+    // These claims support the effective values.
+    ChosenClaims chosen = 1;
+    // The evidence cannot separate the disputed values.
+    bool unresolved = 2;
+  }
+}
+
+// Claims supporting the effective values.
+message ChosenClaims {
+  // Identifiers of the claims, sorted.
+  repeated string claims = 1 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT];
+}
+
+// Byte range in the image stage and input of its owning function entry.
+message FunctionBodyRange {
+  // Start position, inclusive.
+  uint64 start = 1;
+  // Nonzero byte count.
+  uint64 length = 2;
+}
+
+// Effective function body and every claim supporting it.
+message BoundarySupport {
+  // Function entry, carrying input and image stage for every range.
+  precision.location.v1.ElementRef element = 1;
+  // Canonical discontiguous coverage.
+  repeated FunctionBodyRange ranges = 2;
+  // Supporting claim identifiers, sorted.
+  repeated string claims = 3 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT];
+}
+
+// Connected group of bodies sharing bytes; not every pair must overlap.
+message FunctionOverlap {
+  // Participating functions in stable fact order.
+  repeated BoundarySupport functions = 1;
+}
+
+// Applicable byte-derived ABI evidence contradicting selected assertions.
+message CallingConventionProof {
+  // Selected conflicting assertions and their support.
+  repeated precision.abi.v1.ConventionSupport effective = 1;
+  // Contradictory byte proofs, independently of policy rank.
+  repeated precision.abi.v1.ConventionSupport proofs = 2;
+}
+
+// Callee stack-cleanup fact component.
+message StackCleanupComponent {}
+
+// Semantic type shape component.
+message TypeShapeComponent {}
+// Complete type size component.
+message TypeSizeComponent {}
+// Fixed parameter count component.
+message ParameterCountComponent {}
+// Fixed or variadic parameter-list component.
+message ParameterListComponent {}
+
+// Independently arbitrated component of one element's fact.
+message FactComponent {
+  // Component identity.
+  oneof component {
+    option (buf.validate.oneof).required = true;
+    // Zero-based parameter identity.
+    uint32 parameter = 1;
+    // Zero-based output identity.
+    uint32 return = 2;
+    // Callee cleanup beyond the return address.
+    StackCleanupComponent stack_cleanup = 3;
+    // Semantic type shape.
+    TypeShapeComponent type_shape = 4;
+    // Complete type size in bits.
+    TypeSizeComponent type_size = 5;
+    // One property of one source-local field.
+    precision.types.v1.FieldComponent field = 6;
+    // Number of fixed parameters.
+    ParameterCountComponent parameter_count = 7;
+    // Fixed or variadic parameter-list semantics.
+    ParameterListComponent parameter_list = 8;
+  }
+}
+
+// Data declarations contradicted by applicable binary or dynamic evidence.
+message DataTypeEvidence {
+  // Selected declarations before refutation.
+  repeated precision.types.v1.DataTypeSupport declarations = 1;
+  // Contradictory applicable observations or proofs.
+  repeated precision.types.v1.DataTypeSupport evidence = 2;
+  // Typed comparisons establishing referenced-definition incompatibility.
+  repeated precision.types.v1.TypeComparison comparisons = 3;
+  // Independent definition properties and complete claim support.
+  repeated TypeDefinitionProperty definitions = 4;
+  // Exact observed values and typed range exclusions with consulted identities.
+  repeated precision.types.v1.IntegerTypeCheck integers = 5;
+}
+// Prototype declarations contradicted by applicable binary evidence.
+message PrototypeEvidence {
+  // Selected declarations before refutation.
+  repeated precision.types.v1.PrototypeSupport declarations = 1;
+  // Contradictory applicable proofs.
+  repeated precision.types.v1.PrototypeSupport evidence = 2;
+  // Typed comparisons establishing referenced-definition incompatibility.
+  repeated precision.types.v1.TypeComparison comparisons = 3;
+  // Independent definition properties and complete claim support.
+  repeated TypeDefinitionProperty definitions = 4;
+}
+
+// Field extent cannot be represented in the layout bit-position domain.
+message FieldExtentOverflow {
+  // Source-local field identity.
+  uint32 field = 1;
+  // Declared start bit.
+  uint64 offset = 2;
+  // Declared width in bits.
+  uint64 size = 3;
+}
+// Field exceeds the declared complete type width.
+message FieldOutsideType {
+  // Source-local field identity.
+  uint32 field = 1;
+  // Declared exclusive end bit.
+  uint64 end = 2;
+  // Complete type width in bits.
+  uint64 size = 3;
+}
+// Connected overlapping fields in a non-union record.
+message OverlappingFields {
+  // Fields in source-local index order; not every pair must overlap.
+  repeated uint32 fields = 1;
+}
+// One typed inconsistency in effective layout properties.
+message DataLayoutIssue {
+  // Failure and its domain quantities.
+  oneof issue {
+    // Field extent overflows its bit-position domain.
+    FieldExtentOverflow field_extent_overflow = 1;
+    // Field exceeds the complete width.
+    FieldOutsideType field_outside_type = 2;
+    // Non-union fields share storage.
+    OverlappingFields overlapping_fields = 3;
+  }
+}
+// One effective property within the conflict's subject and data-type fact kind.
+message TypePropertySupport {
+  // Independent property identity.
+  FactComponent component = 1;
+  // Effective assertion and every supporting claim.
+  precision.types.v1.DataTypeSupport support = 2;
+}
+// Cross-property structural evidence, preserving all chosen values.
+message DataLayout {
+  // Typed inconsistencies in canonical order.
+  repeated DataLayoutIssue issues = 1;
+  // Participating properties in fact order.
+  repeated TypePropertySupport properties = 2;
+}
+
+// A typed parameter lies outside an explicitly fixed declaration.
+message ParameterOutsideCount {
+  // Zero-based parameter identity.
+  uint32 index = 1;
+  // Exact resolved fixed parameter count.
+  uint64 count = 2;
+}
+// Typed inconsistency between independently resolved prototype components.
+message PrototypeLayoutIssue {
+  // Exact failure and its domain quantities.
+  oneof issue {
+    // Parameter lies beyond the fixed count.
+    ParameterOutsideCount parameter_outside_count = 1;
+  }
+}
+// One effective prototype component within the conflict's subject and fact kind.
+message PrototypePropertySupport {
+  // Independent property identity.
+  FactComponent component = 1;
+  // Effective assertion and every supporting claim.
+  precision.types.v1.PrototypeSupport support = 2;
+}
+// Cross-property prototype evidence preserving every chosen component.
+message PrototypeLayout {
+  // Typed inconsistencies in canonical parameter order.
+  repeated PrototypeLayoutIssue issues = 1;
+  // Participating properties in fact order.
+  repeated PrototypePropertySupport properties = 2;
+}
+
+// Evidence for a failed cross-fact consistency constraint.
+message ConstraintViolation {
+  // The failed constraint and its participating effective values.
+  oneof evidence {
+    // Overlapping function coverage.
+    FunctionOverlap function_overlap = 1;
+    // Calling-convention evidence against binary-derived proofs.
+    CallingConventionProof calling_convention_proof = 2;
+    // Data declaration and observation constraints.
+    DataTypeEvidence data_type_evidence = 3;
+    // Prototype declaration and byte-proof constraints.
+    PrototypeEvidence prototype_evidence = 4;
+    // Cross-property data-layout constraints.
+    DataLayout data_layout = 5;
+    // Cross-property fixed prototype constraints.
+    PrototypeLayout prototype_layout = 6;
+  }
+}
+
+// Arbitration disagreement or cross-fact consistency failure.
+message Conflict {
+  // Identifier of the conflict.
+  string id = 1 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT];
+  // The cause.
+  ConflictCategory category = 2;
+  // The element the fact is about.
+  precision.location.v1.ElementRef element = 3;
+  // The kind of fact.
+  FactKind kind = 4;
+  // How arbitration left the fact.
+  ConflictOutcome outcome = 5;
+  // Identifiers of the claims in conflict.
+  repeated string claims = 6 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT];
+  // Where the conflict stands.
+  ConflictStatus status = 7;
+  // Whether the conflict interrupts the user by default.
+  bool interrupts = 8;
+  // Cross-fact consistency evidence, absent for a disagreement within one slot.
+  optional ConstraintViolation constraint = 9;
+  // Specific disputed set member, absent for whole-slot disagreements.
+  optional precision.location.v1.ElementRef member = 10;
+  // Relation kind for a disputed cross reference, absent for call targets.
+  optional CrossReferenceKind reference_kind = 11;
+  // Independent fact component, absent for a whole-element disagreement.
+  optional FactComponent component = 12;
+  // Independent semantic type subject; exactly one of element and type_subject is populated.
+  optional precision.types.v1.TypeRef type_subject = 13;
+}
+
+// Asks for the conflicts of the project.
+message ListConflictsRequest {
+  // Identity of one input to list the conflicts of; absent for every input.
+  optional string input = 1 [(buf.validate.field).string = {len: 64, pattern: "^[0-9a-f]{64}$"}];
+}
+
+// Exact review evidence with original participant provenance.
+message ConflictEvidence {
+  // Complete conflict snapshot and handling status.
+  Conflict conflict = 1;
+  // Applicable policy at the examined snapshot.
+  KindArbitrationPolicy policy = 2;
+  // Original ordered assertions, including all values and attribution.
+  repeated ClaimRecord claims = 3;
+  // Canonical digest of complete evidence and policy, excluding reviewer identity.
+  string revision = 4 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT];
+  // Original examined view and complete qualified namespace witnesses.
+  optional ExaminedAnalysis analysis = 5;
+}
+
+// Relation of immutable review evidence to current arbitration.
+enum ConflictReviewState {
+  // No state declared.
+  CONFLICT_REVIEW_STATE_UNSPECIFIED = 0;
+  // Exact original evidence still matches a current conflict.
+  CONFLICT_REVIEW_STATE_CURRENT = 1;
+  // Original evidence disappeared or changed.
+  CONFLICT_REVIEW_STATE_SUPERSEDED = 2;
+}
+
+// Complete active human assertions applied together with the examined review.
+message ConflictResolutionClaims {
+  // Original asserted values, provenance and exact causal predecessor scope.
+  repeated ClaimRecord claims = 1;
+}
+
+// Complete original human action retained beside immutable review evidence.
+message ConflictResolutionAction {
+  // Typed applied assertions or targeted policy decision.
+  oneof action {
+    // Every asserted causal claim, including selected name aliases.
+    ConflictResolutionClaims claims = 1;
+    // Exact-fact policy with original human decider.
+    ArbitrationPolicyOverride policy = 2;
+  }
+}
+
+// Original attributed acknowledgement with its current evidence relation.
+message ConflictReview {
+  // Complete immutable evidence and policy originally reviewed.
+  ConflictEvidence evidence = 1;
+  // Actual reviewer at the retained tracking level.
+  TrackedAttribution reviewed_by = 2;
+  // Current matching or superseded historical evidence.
+  ConflictReviewState state = 3;
+  // Complete applied human action, absent for attention-only acknowledgement.
+  optional ConflictResolutionAction resolution = 4;
+}
+
+// Current evidence and complete review history for one conflict identity.
+message ConflictDetails {
+  // Stable canonical conflict identity.
+  string id = 1 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT];
+  // Current evidence, absent when only historical reviews remain.
+  optional ConflictEvidence current = 2;
+  // Retained original reviews in canonical record order.
+  repeated ConflictReview reviews = 3;
+  // Diagnostic of an unreadable retained review file; absent when the reviews are complete.
+  optional string history_refusal = 4 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_MIXED];
+}
+
+// The current conflicts and complete retained history of the project.
+message ListConflictsResponse {
+  // Current conflicts, in canonical identifier order.
+  repeated Conflict conflicts = 1;
+  // Complete current evidence and retained review history from the same snapshot.
+  repeated ConflictDetails details = 2;
+}
+
+// Acknowledges exact current evidence without resolving a fact.
+message AcknowledgeConflictRequest {
+  // Stable canonical identity of the examined conflict.
+  string conflict_id = 1 [(buf.validate.field).string = {len: 64, pattern: "^[0-9a-f]{64}$"}];
+  // Exact evidence and policy revision presented to the caller.
+  string expected_revision = 2 [(buf.validate.field).string = {len: 64, pattern: "^[0-9a-f]{64}$"}];
+}
+
+// Durable acknowledgement receipt; exact repetitions append nothing.
+message AcknowledgeConflictResponse {
+  // Attributed journal position without a replacement claim.
+  ChangeReceipt receipt = 1;
+}
+
+// Original examined name identities retained as aliases.
+message ConflictAliasSelection {
+  // Nonempty original participant selection; duplicates consume entry admission.
+  repeated string claim_ids = 1 [
+    (precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT,
+    (buf.validate.field).repeated = {
+      min_items: 1,
+      items: {string: {len: 64, pattern: "^[0-9a-f]{64}$"}}
+    }
+  ];
+}
+
+// Human action over the exact conflict evidence and policy the caller examined.
+message ResolveConflictRequest {
+  // Canonical stable identity of the examined conflict.
+  string conflict_id = 1 [(buf.validate.field).string = {len: 64, pattern: "^[0-9a-f]{64}$"}];
+  // Complete evidence and policy revision presented to the caller.
+  string expected_revision = 2 [(buf.validate.field).string = {len: 64, pattern: "^[0-9a-f]{64}$"}];
+  // One typed resolution choice; provenance and causal scope come from context and evidence.
+  oneof action {
+    option (buf.validate.oneof).required = true;
+    // Copy this original examined participant value.
+    string pick_claim = 3 [(buf.validate.field).string = {len: 64, pattern: "^[0-9a-f]{64}$"}];
+    // Correct one complete examined participant subject and fact component.
+    DecideFactRequest entered_value = 4;
+    // Retain the selected original names as aliases.
+    ConflictAliasSelection keep_aliases = 5;
+    // Override policy for exactly the examined complete primary fact.
+    KindArbitrationPolicy policy = 6;
+  }
+}
+
+// Durable action receipt; exact historical repetitions preserve journal state.
+message ResolveConflictResponse {
+  // Attributed journal position; complete action records remain in review history.
+  ChangeReceipt receipt = 1;
+}
+
+// Decisions, annotations and conflicts on address or semantic type subjects.
+service AnnotationService {
+  // Applies a human action together with its immutable reviewed evidence.
+  rpc ResolveConflict(ResolveConflictRequest) returns (ResolveConflictResponse) {
+    option idempotency_level = IDEMPOTENT;
+    option (precision.registry.v1.operation) = {
+      effect: EFFECT_CLASS_WRITE
+      cli_name: "resolve-conflict"
+      mcp: MCP_EXPOSURE_TOOL
+    };
+  }
+
+  // Retains a human acknowledgement after exact transactional evidence checks.
+  rpc AcknowledgeConflict(AcknowledgeConflictRequest) returns (AcknowledgeConflictResponse) {
+    option idempotency_level = IDEMPOTENT;
+    option (precision.registry.v1.operation) = {
+      effect: EFFECT_CLASS_WRITE
+      cli_name: "acknowledge-conflict"
+      mcp: MCP_EXPOSURE_TOOL
+    };
+  }
+
+  // Reads one chunk of the examined evidence a conflict analysis names by address.
+  rpc GetExaminedEvidence(GetExaminedEvidenceRequest) returns (GetExaminedEvidenceResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (precision.registry.v1.operation) = {
+      effect: EFFECT_CLASS_READ
+      cli_name: "examined-evidence"
+      mcp: MCP_EXPOSURE_TOOL
+    };
+  }
+
+  // Reads every base row and retained attributed policy decision.
+  rpc GetArbitrationPolicy(GetArbitrationPolicyRequest) returns (GetArbitrationPolicyResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (precision.registry.v1.operation) = {
+      effect: EFFECT_CLASS_READ
+      cli_name: "get-arbitration-policy"
+      mcp: MCP_EXPOSURE_TOOL
+    };
+  }
+
+  // Records one atomic human policy override without replacing unrelated decisions.
+  rpc OverrideArbitrationPolicy(OverrideArbitrationPolicyRequest) returns (OverrideArbitrationPolicyResponse) {
+    option idempotency_level = IDEMPOTENT;
+    option (precision.registry.v1.operation) = {
+      effect: EFFECT_CLASS_WRITE
+      cli_name: "override-arbitration-policy"
+      mcp: MCP_EXPOSURE_TOOL
+    };
+  }
+
+  // Records one human activation control without rewriting source assertions.
+  rpc SetSourceActivation(SetSourceActivationRequest) returns (SetSourceActivationResponse) {
+    option idempotency_level = IDEMPOTENT;
+    option (precision.registry.v1.operation) = {
+      effect: EFFECT_CLASS_WRITE
+      cli_name: "set-source-activation"
+      mcp: MCP_EXPOSURE_TOOL
+    };
+  }
+
+  // Attributed owner-scoped decision with retained superseded assertions.
+  rpc DecideFact(DecideFactRequest) returns (DecideFactResponse) {
+    option idempotency_level = IDEMPOTENT;
+    option (precision.registry.v1.operation) = {
+      effect: EFFECT_CLASS_WRITE
+      cli_name: "decide-fact"
+      mcp: MCP_EXPOSURE_TOOL
+    };
+  }
+
+  // Reads complete computed values, contenders and retained claim standings.
+  rpc GetFacts(GetFactsRequest) returns (GetFactsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (precision.registry.v1.operation) = {
+      effect: EFFECT_CLASS_READ
+      cli_name: "get-facts"
+      mcp: MCP_EXPOSURE_TOOL
+    };
+  }
+
+  // Reads every retained assertion and its recorded provenance.
+  rpc GetClaims(GetClaimsRequest) returns (GetClaimsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (precision.registry.v1.operation) = {
+      effect: EFFECT_CLASS_READ
+      cli_name: "get-claims"
+      mcp: MCP_EXPOSURE_TOOL
+    };
+  }
+
+  // Retracts an owned decision while retaining its full assertion.
+  rpc RetractClaim(RetractClaimRequest) returns (RetractClaimResponse) {
+    option idempotency_level = IDEMPOTENT;
+    option (precision.registry.v1.operation) = {
+      effect: EFFECT_CLASS_WRITE
+      cli_name: "retract-claim"
+      mcp: MCP_EXPOSURE_TOOL
+    };
+  }
+
+  // Gives an element a name.
+  rpc RenameFunction(RenameFunctionRequest) returns (RenameFunctionResponse) {
+    option (precision.registry.v1.operation) = {
+      effect: EFFECT_CLASS_WRITE
+      cli_name: "rename-function"
+      mcp: MCP_EXPOSURE_TOOL
+    };
+  }
+
+  // Writes a comment on an element.
+  rpc CommentAddress(CommentAddressRequest) returns (CommentAddressResponse) {
+    option (precision.registry.v1.operation) = {
+      effect: EFFECT_CLASS_WRITE
+      cli_name: "comment-address"
+      mcp: MCP_EXPOSURE_TOOL
+    };
+  }
+
+  // Undoes a change.
+  rpc Undo(UndoRequest) returns (UndoResponse) {
+    option (precision.registry.v1.operation) = {
+      effect: EFFECT_CLASS_REVERT
+      cli_name: "undo"
+      mcp: MCP_EXPOSURE_TOOL
+    };
+  }
+
+  // Redoes a change that was undone.
+  rpc Redo(RedoRequest) returns (RedoResponse) {
+    option (precision.registry.v1.operation) = {
+      effect: EFFECT_CLASS_REVERT
+      cli_name: "redo"
+      mcp: MCP_EXPOSURE_TOOL
+    };
+  }
+
+  // Reads the names and the comments of an element after arbitration.
+  rpc GetAnnotations(GetAnnotationsRequest) returns (GetAnnotationsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (precision.registry.v1.operation) = {
+      effect: EFFECT_CLASS_READ
+      cli_name: "annotations"
+      mcp: MCP_EXPOSURE_TOOL
+    };
+  }
+
+  // Lists the conflicts between claims.
+  rpc ListConflicts(ListConflictsRequest) returns (ListConflictsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (precision.registry.v1.operation) = {
+      effect: EFFECT_CLASS_READ
+      cli_name: "conflicts"
+      mcp: MCP_EXPOSURE_TOOL
+    };
+  }
+}
+
+// Semantic relation of a cross reference.
+enum CrossReferenceKind {
+  // Not declared.
+  CROSS_REFERENCE_KIND_UNSPECIFIED = 0;
+  // A call to the destination.
+  CROSS_REFERENCE_KIND_CALL = 1;
+  // A branch to the destination.
+  CROSS_REFERENCE_KIND_JUMP = 2;
+  // A reference to data at the destination.
+  CROSS_REFERENCE_KIND_DATA = 3;
+}
+
+// Property of an independently resolved type used in a constraint proof.
+message TypeDefinitionProperty {
+  // Address-independent definition identity.
+  precision.types.v1.TypeRef subject = 1;
+  // Effective property, value and complete claim support.
+  TypePropertySupport property = 2;
+}
+
+// Address of one examined evidence set and the records to read within its chunks.
+message GetExaminedEvidenceRequest {
+  // Stored-byte address of the evidence set, as named by an examined analysis reference.
+  string evidence_address = 1 [(buf.validate.field).string = {len: 64, pattern: "^[0-9a-f]{64}$"}];
+  // Opaque cursor of the next record, bound to this evidence address.
+  optional string page_token = 2 [(buf.validate.field).string = {max_len: 4096}];
+  int32 page_size = 3 [(buf.validate.field).int32.gte = 0];
+  // Client response byte budget, coerced down to the server's api-response-size.
+  optional uint64 max_page_bytes = 4;
+}
+
+// One bounded page of examined evidence records, each named by its semantic namespace.
+message GetExaminedEvidenceResponse {
+  // Records in the order the evidence set holds them.
+  repeated NamespaceEvidence namespaces = 1;
+  // Cursor after the last emitted record or refusal; absent at the end of the evidence set.
+  optional string next_page_token = 2 [
+    (precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT,
+    (buf.validate.field).string = {max_len: 4096}
+  ];
+  repeated precision.pagination.v1.PageRefusal refusals = 3;
+}

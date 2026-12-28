@@ -1,0 +1,81 @@
+syntax = "proto3";
+
+// Messages that carry one validation rule on each field, for the tests that compare the generated validators with
+// the JSON Schema. They are built beside the contract and belong to no service.
+package precision.fixture.v1;
+
+import "buf/validate/validate.proto";
+import "precision/registry/v1/registry.proto";
+
+// Fields with rules that the JSON Schema expresses exactly.
+message Exact {
+  string min_text = 1 [
+    (precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT,
+    (buf.validate.field).string.min_len = 2
+  ];
+  string max_text = 2 [
+    (precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT,
+    (buf.validate.field).string.max_len = 3
+  ];
+  string exact_text = 3 [
+    (precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT,
+    (buf.validate.field).string.len = 4
+  ];
+  string fixed_text = 4 [
+    (precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT,
+    (buf.validate.field).string.const = "fixed"
+  ];
+  string chosen_text = 5 [
+    (precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT,
+    (buf.validate.field).string = {in: ["a", "b"]}
+  ];
+  uint32 above = 6 [(buf.validate.field).uint32.gt = 10];
+  uint32 at_least = 7 [(buf.validate.field).uint32.gte = 10];
+  int32 below = 8 [(buf.validate.field).int32.lt = 10];
+  int32 at_most = 9 [(buf.validate.field).int32.lte = 10];
+  double ratio = 10 [(buf.validate.field).double = {gte: 0.5, lte: 1.5}];
+  bool must_be_true = 11 [(buf.validate.field).bool.const = true];
+  repeated uint32 numbers = 12 [(buf.validate.field).repeated = {min_items: 1, max_items: 2}];
+  map<string, uint32> pairs = 13 [
+    (precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT,
+    (buf.validate.field).map = {min_pairs: 1, max_pairs: 2}
+  ];
+  repeated string tags = 14 [
+    (precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT,
+    (buf.validate.field).repeated.items.string = {min_len: 1, max_len: 3}
+  ];
+  map<string, string> labels = 15 [
+    (precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT,
+    (buf.validate.field).map = {
+      keys: {string: {min_len: 1, max_len: 2}}
+      values: {string: {max_len: 3}}
+    }
+  ];
+}
+
+// Fields with rules that only the server enforces.
+message Enforced {
+  uint64 big_above = 1 [(buf.validate.field).uint64.gt = 10];
+  string pattern_text = 2 [
+    (precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT,
+    (buf.validate.field).string.pattern = "^[a-z]+$"
+  ];
+  bytes blob = 3 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT, (buf.validate.field).bytes.max_len = 6];
+  string email = 4 [
+    (precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT,
+    (buf.validate.field).string.email = true
+  ];
+  string identifier = 5 [
+    (precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT,
+    (buf.validate.field).required = true, (buf.validate.field).string.max_len = 5
+  ];
+}
+
+// Enum membership validation with a package-qualified generated type path.
+message DefinedEnum {
+  enum Choice {
+    CHOICE_UNSPECIFIED = 0;
+    CHOICE_FIRST = 1;
+  }
+  Choice choice = 1 [(buf.validate.field).enum = {defined_only: true, not_in: [0]}];
+}

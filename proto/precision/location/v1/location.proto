@@ -1,0 +1,46 @@
+syntax = "proto3";
+
+// Input-qualified locations and nonempty ranges within an explicit image stage.
+package precision.location.v1;
+
+import "buf/validate/validate.proto";
+import "precision/registry/v1/registry.proto";
+
+// The image stage an address belongs to.
+enum ImageStage {
+  // Not declared.
+  IMAGE_STAGE_UNSPECIFIED = 0;
+  // The file image: the address is an offset in the file.
+  IMAGE_STAGE_FILE_IMAGE = 1;
+  // The runtime image: the address is a virtual address of the loaded image.
+  IMAGE_STAGE_RUNTIME_IMAGE = 2;
+}
+
+// An address of one analysed input, with the image stage it is in.
+message ElementRef {
+  // Identity of the input: the SHA-256 of its content in lowercase hexadecimal.
+  string input = 1 [
+    (precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT,
+    (buf.validate.field).string = {len: 64, pattern: "^[0-9a-f]{64}$"}
+  ];
+  // The image stage of the address.
+  ImageStage stage = 2;
+  // The offset or virtual address.
+  uint64 address = 3;
+}
+
+// Position within one image stage, without an inferred conversion.
+message StagedAddress {
+  // File or runtime image.
+  ImageStage stage = 1 [(buf.validate.field).enum = {defined_only: true, not_in: [0]}];
+  // Exact unsigned position.
+  uint64 address = 2;
+}
+
+// Nonempty byte range within one image stage.
+message StagedRange {
+  // Inclusive start and image stage.
+  StagedAddress start = 1 [(buf.validate.field).required = true];
+  // Nonzero byte count.
+  uint64 length = 2 [(buf.validate.field).uint64.gt = 0];
+}

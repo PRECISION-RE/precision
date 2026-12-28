@@ -1,0 +1,137 @@
+syntax = "proto3";
+
+// The stored static report: how a request was answered from it, and how an answer cites it.
+package precision.analysis.v1;
+
+import "buf/validate/validate.proto";
+import "precision/registry/v1/registry.proto";
+
+// The stored static report an answer was read from.
+//
+// Two answers citing equal values were read from the same report bytes.
+message StaticReportCitation {
+  // SHA-256 input identity.
+  string input = 1 [
+    (precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT,
+    (buf.validate.field).string = {len: 64, pattern: "^[0-9a-f]{64}$"}
+  ];
+  // Producer identity.
+  string producer = 2 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT];
+  // Analyzer implementation version.
+  string producer_version = 3 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT];
+  // Digest of the request and provider configuration the report was produced under.
+  string configuration = 4 [
+    (precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT,
+    (buf.validate.field).string = {len: 64, pattern: "^[0-9a-f]{64}$"}
+  ];
+  // Digest of the derived catalogue incarnation the report is kept under.
+  string incarnation = 5 [
+    (precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT,
+    (buf.validate.field).string = {len: 64, pattern: "^[0-9a-f]{64}$"}
+  ];
+  // Digest of the witness of the snapshot-derived inputs the report read.
+  string witness = 6 [
+    (precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT,
+    (buf.validate.field).string = {len: 64, pattern: "^[0-9a-f]{64}$"}
+  ];
+  // Digest of the stored report bytes.
+  string content = 7 [
+    (precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT,
+    (buf.validate.field).string = {len: 64, pattern: "^[0-9a-f]{64}$"}
+  ];
+}
+
+// The size of a static report and how the request that produced it was answered, without any of its lists.
+message StaticAnalysisSummary {
+  // Candidate functions.
+  uint64 function_count = 1;
+  // Instruction transfers, unresolved ones included.
+  uint64 reference_count = 2;
+  // Address evidence reaching mapped bytes.
+  uint64 data_reference_count = 3;
+  // Terminated strings reached by address evidence.
+  uint64 string_count = 4;
+  // Indexed-jump tables.
+  uint64 jump_table_count = 5;
+  // MSVC RTTI class hierarchies.
+  uint64 class_count = 6;
+  // Virtual method pointer runs.
+  uint64 virtual_table_count = 7;
+  // Compiler exception descriptors.
+  uint64 exception_function_count = 8;
+  // Incomplete and conflicting evidence of the traversal.
+  uint64 diagnostic_count = 9;
+  // How the report cache answered this request.
+  NativeReportCacheOutcome cache = 10;
+  // The stored report the queries answer from; absent when no stored report answers this request.
+  optional StaticReportCitation stored_report = 11;
+  // Referenced addresses whose bytes read as terminated characters that nothing shows to be a text.
+  uint64 refused_string_count = 12;
+}
+
+// Actual contributing implementation role of an uncached report.
+enum NativeProviderRole {
+  NATIVE_PROVIDER_ROLE_UNSPECIFIED = 0;
+  NATIVE_PROVIDER_ROLE_LOAD_ORIGIN = 1;
+  NATIVE_PROVIDER_ROLE_PRIMARY_DECODER = 2;
+  NATIVE_PROVIDER_ROLE_METADATA = 3;
+  NATIVE_PROVIDER_ROLE_NATIVE_ANALYSIS = 4;
+}
+
+// Exact reproducibility refusal; it cannot be replaced with a fallback attestation.
+enum NativeUncachedReason {
+  NATIVE_UNCACHED_REASON_UNSPECIFIED = 0;
+  NATIVE_UNCACHED_REASON_UNKNOWN_PROVIDER = 1;
+  NATIVE_UNCACHED_REASON_MUTABLE_CONFIGURATION = 2;
+  NATIVE_UNCACHED_REASON_MISSING_ARTIFACT = 3;
+  NATIVE_UNCACHED_REASON_UNIDENTIFIED_EXTERNAL_INPUT = 4;
+}
+
+message NativeUncachedReport {
+  NativeProviderRole provider = 1 [(buf.validate.field).enum = {defined_only: true, not_in: [0]}];
+  NativeUncachedReason cause = 2 [(buf.validate.field).enum = {defined_only: true, not_in: [0]}];
+}
+
+// Atomic original report-cache admission outcome.
+message NativeCacheWriteOutcome {
+  reserved 1, 2, 5;
+  reserved "stale_revision", "unqualified_revision", "stale";
+  oneof outcome {
+    option (buf.validate.oneof).required = true;
+    bool stored = 3 [(buf.validate.field).bool.const = true];
+    bool unchanged = 4 [(buf.validate.field).bool.const = true];
+    // Digest of the catalogue incarnation now current; the offered report was produced from another one.
+    string stale_incarnation = 6 [
+      (precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT,
+      (buf.validate.field).string = {len: 64, pattern: "^[0-9a-f]{64}$"}
+    ];
+    // The paired stale publication carries the current analysis revision.
+    bool candidate_view_changed = 7 [(buf.validate.field).bool.const = true];
+  }
+}
+
+message NativePublishedReport {
+  reserved 1;
+  reserved "generation";
+  NativeCacheWriteOutcome outcome = 2 [(buf.validate.field).required = true];
+  // Digest of the witness of the snapshot-derived inputs the report read.
+  string witness = 3 [
+    (precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT,
+    (buf.validate.field).string = {len: 64, pattern: "^[0-9a-f]{64}$"}
+  ];
+}
+
+// Report reuse is distinct from namespace eligibility and publication.
+message NativeReportCacheOutcome {
+  reserved 1;
+  oneof outcome {
+    option (buf.validate.oneof).required = true;
+    // Digest of the witness of the inputs the reused report read.
+    string hit = 4 [
+      (precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT,
+      (buf.validate.field).string = {len: 64, pattern: "^[0-9a-f]{64}$"}
+    ];
+    NativePublishedReport published = 2;
+    NativeUncachedReport uncached = 3;
+  }
+}

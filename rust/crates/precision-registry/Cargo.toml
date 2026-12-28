@@ -1,0 +1,21 @@
+[package]
+name = "precision-registry"
+description = "The runtime table of the operations of the daemon, built from the descriptor set of the contract"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+bon.workspace = true
+precision-contract.workspace = true
+precision-contract-projection.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+precision-fixtures.workspace = true
+serde_json.workspace = true

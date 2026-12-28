@@ -1,0 +1,95 @@
+syntax = "proto3";
+
+// The store of a project as a lifecycle subject: whether this build admits it, and the explicit operator decision
+// that lifts a refusal of its derived representation.
+//
+// These operations need no project. A daemon that holds a store this build refuses serves them (and nothing else)
+// until the lift admits the store; a daemon that holds an admitted store answers them from its project.
+package precision.store.v1;
+
+import "buf/validate/validate.proto";
+import "precision/registry/v1/registry.proto";
+
+// The store is admitted as it is.
+message StoreAdmitted {}
+
+// Why this build does not admit the derived representation of a store, in the terms a client acts on.
+message StoreLayoutRefusal {
+  option (precision.registry.v1.refusal_detail) = true;
+
+  // Stable name of the kind of refusal, which a client matches on and never the text:
+  // - `store-layout`, `layout-control`, `layout-selector`, `family-descriptor`, `namespace-route` and
+  //   `namespace-fence`: this build refuses the derived representation of the store as it is; the remedy is the lift.
+  // - `unclassified`: the holder met a refusal it could not classify; the remedy is the lift, and the evidence names
+  //   the failure.
+  // - `store-reopen-required`: the commit of a lift failed and whether it became durable is unknown, so the store
+  //   refuses writes until it is reopened; the lift is refused, and the remedy is to restart the process that holds the
+  //   store, which reads what became durable and decides again.
+  string kind = 1 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT, (buf.validate.field).string.min_len = 1];
+  // The refusal as the build reports it, with its causes.
+  string evidence = 2 [
+    (precision.registry.v1.text_origin) = TEXT_ORIGIN_MIXED,
+    (buf.validate.field).string.min_len = 1
+  ];
+  // What the operator can do about it, as the kind says: the lift and what it keeps and discards, or the restart.
+  string remedy = 3 [
+    (precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT,
+    (buf.validate.field).string.min_len = 1
+  ];
+}
+
+// Asks whether this build admits the store.
+message GetStoreAdmissionRequest {}
+
+// Whether this build admits the store.
+message GetStoreAdmissionResponse {
+  oneof admission {
+    option (buf.validate.oneof).required = true;
+    // The store is admitted; the project operations are served.
+    StoreAdmitted admitted = 1;
+    // The store is not admitted, and only the operations of this service are served: it is refused unchanged until the
+    // lift, or unusable until its holder is restarted when the kind is `store-reopen-required`.
+    StoreLayoutRefusal refused = 2;
+  }
+}
+
+// The operator's decision to lift the refusal of the store. The attribution of the request must state a human
+// decision.
+message LiftStoreLayoutRequest {}
+
+// What the lift did.
+message LiftStoreLayoutResponse {
+  // Position of the lift record among the lifts of the store, counted from one.
+  uint64 ordinal = 1;
+  // Derived rows discarded.
+  uint64 discarded_rows = 2;
+  // Namespaces whose baseline this lift made unavailable until an attributed confirmation establishes a new one; a
+  // namespace counts once however many header rows named it, and not at all when an earlier lift already made its
+  // baseline unavailable.
+  uint64 baselines_unavailable = 3;
+  // Header rows that named no namespace, and so no baseline.
+  uint64 headers_without_namespace = 4;
+}
+
+// Operations on the store as a whole, available whether or not a project could be opened over it.
+service StoreLifecycleService {
+  // Reads whether this build admits the store, with the typed refusal when it does not.
+  rpc GetStoreAdmission(GetStoreAdmissionRequest) returns (GetStoreAdmissionResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (precision.registry.v1.operation) = {
+      effect: EFFECT_CLASS_READ
+      cli_name: "get-store-admission"
+      mcp: MCP_EXPOSURE_TOOL
+    };
+  }
+
+  // Discards the derived representation of a refused store on a human decision, keeping its journal and canonical
+  // tree; every baseline it held becomes unavailable until confirmed. A store this build admits is not lifted.
+  rpc LiftStoreLayout(LiftStoreLayoutRequest) returns (LiftStoreLayoutResponse) {
+    option (precision.registry.v1.operation) = {
+      effect: EFFECT_CLASS_DISCARD
+      cli_name: "lift-store-layout"
+      mcp: MCP_EXPOSURE_TOOL
+    };
+  }
+}

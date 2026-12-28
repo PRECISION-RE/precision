@@ -1,0 +1,717 @@
+syntax = "proto3";
+
+// Focused reads of one analysed input: paged, bound to one analysis view and stating their coverage.
+//
+// The listings of strings, references and functions, and the code of one function or one range.
+// A query answers from the stored static report and from the effective facts of the project.
+// The code views also decode the instructions they show, with the decoder the report was made with.
+// It runs no analysis: without a stored report for its parameters it is refused.
+// GetFacts and GetClaims read the facts of one named subject and need no report, so they stay in annotation.v1.
+// ListSections and DisassembleLinear read what the loader and the decoder make of the image, so they stay in
+// analysis.v1.
+package precision.query.v1;
+
+import "buf/validate/validate.proto";
+import "precision/analysis/v1/analysis.proto";
+import "precision/analysis/v1/disassembly.proto";
+import "precision/analysis/v1/static_report.proto";
+import "precision/annotation/v1/annotation.proto";
+import "precision/location/v1/location.proto";
+import "precision/pagination/v1/pagination.proto";
+import "precision/registry/v1/registry.proto";
+
+// How much of one extent an answer covers.
+//
+// Query-only: it qualifies the answer of one focused read and no stored or analysis message carries it.
+enum Coverage {
+  // Not declared.
+  COVERAGE_UNSPECIFIED = 0;
+  // Every element of the extent was examined.
+  COVERAGE_COMPLETE = 1;
+  // Elements of the extent may be absent from the answer.
+  COVERAGE_PARTIAL = 2;
+}
+
+// What a query examined, and so how far an empty answer can be trusted.
+message QueryCoverage {
+  // The query's examination of the stored report, over all pages of the answer.
+  Coverage report_scan = 1;
+  // The report's evidence about the image; a partial value never states that something is absent from the image.
+  Coverage image_evidence = 2;
+}
+
+// Searches the strings of one input.
+message SearchStringsRequest {
+  // SHA-256 input identity, as load and analyze-static answer it.
+  string input = 1 [(buf.validate.field).string = {len: 64, pattern: "^[0-9a-f]{64}$"}];
+  // Additional entries of the analysis whose report answers, as given to AnalyzeStatic.
+  repeated uint64 entry_points = 2 [(buf.validate.field).repeated.max_items = 4096];
+  // Minimum string length of that analysis; absent selects the analyzer default.
+  optional uint32 minimum_string_characters = 3 [(buf.validate.field).uint32.gte = 1];
+  // What the text of a kept string satisfies; absent keeps every string.
+  oneof text_filter {
+    // Case-sensitive text it contains.
+    string literal = 4 [(buf.validate.field).string = {min_len: 1, max_len: 4096}];
+    // Regular expression it matches, in linear time and within the query pattern bounds.
+    string pattern = 9 [(buf.validate.field).string = {min_len: 1, max_len: 4096}];
+  }
+  // Encoding to keep; unspecified keeps both.
+  precision.analysis.v1.StaticStringEncoding encoding = 5 [(buf.validate.field).enum.defined_only = true];
+  // Strings of one page; zero selects the default, and a larger size is coerced down to the maximum.
+  int32 page_size = 6 [(buf.validate.field).int32.gte = 0];
+  // Opaque token of the previous page; empty reads the first page.
+  string page_token = 7 [(buf.validate.field).string.max_len = 4096];
+  // Client byte budget of one page; the server coerces it down to its own api-response-size.
+  // Through MCP it bounds the text content, the marks of its texts included, and the structured content repeats it.
+  optional uint64 max_page_bytes = 8;
+}
+
+// One string of an input that code references.
+message StringMatch {
+  // Address of the first byte of the text.
+  precision.location.v1.StagedAddress address = 1;
+  // Encoding the bytes are read in.
+  precision.analysis.v1.StaticStringEncoding encoding = 2;
+  // Decoded text without the terminator.
+  string text = 3 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_PROGRAM];
+  // Instructions that carry the address.
+  uint64 referencing_instructions = 4;
+}
+
+// One page of the matching strings, ordered by address and then encoding.
+message SearchStringsResponse {
+  // The stored report the strings were read from.
+  precision.analysis.v1.StaticReportCitation report = 1;
+  // The analysis view the answer was made under.
+  precision.annotation.v1.AnalysisRevision revision = 2;
+  // What the answer covers.
+  QueryCoverage coverage = 3;
+  // The strings of this page.
+  repeated StringMatch strings = 4;
+  // Strings of this page whose own encoding cannot fit the response bound.
+  repeated precision.pagination.v1.PageRefusal refusals = 5;
+  // Token of the next page; empty at the end of the listing.
+  string next_page_token = 6 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT];
+}
+
+// Where the queried address stands in the image.
+enum AddressPlacement {
+  // Not declared.
+  ADDRESS_PLACEMENT_UNSPECIFIED = 0;
+  // No part of the image holds the address.
+  ADDRESS_PLACEMENT_OUTSIDE_IMAGE = 1;
+  // The runtime image holds the address and the file holds no byte of it.
+  // The report records no data reference to such an address, so an empty answer says nothing about it.
+  ADDRESS_PLACEMENT_WITHOUT_FILE_BYTES = 2;
+  // The address has a byte in the file.
+  ADDRESS_PLACEMENT_FILE_BACKED = 3;
+}
+
+// How an instruction reaches what it refers to.
+enum ReferenceKind {
+  // Not declared.
+  REFERENCE_KIND_UNSPECIFIED = 0;
+  // Near call to an encoded destination.
+  REFERENCE_KIND_CALL = 1;
+  // Unconditional jump to another established entry.
+  REFERENCE_KIND_TAIL_CALL = 2;
+  // Branch to an encoded destination.
+  REFERENCE_KIND_BRANCH = 3;
+  // Destination read from a guarded indexed table, or stated as a switch target.
+  REFERENCE_KIND_SWITCH_CASE = 4;
+  // Call through an absolute pointer slot.
+  REFERENCE_KIND_CALL_THROUGH_SLOT = 5;
+  // Jump through an absolute pointer slot.
+  REFERENCE_KIND_JUMP_THROUGH_SLOT = 6;
+  // Call whose destination is not known.
+  REFERENCE_KIND_UNRESOLVED_CALL = 7;
+  // Jump whose destination is not known.
+  REFERENCE_KIND_UNRESOLVED_JUMP = 8;
+  // Far or uninterpreted transfer whose destination is not known.
+  REFERENCE_KIND_UNRESOLVED_TRANSFER = 9;
+  // Absolute memory operand.
+  REFERENCE_KIND_DATA_MEMORY = 10;
+  // Immediate that holds a mapped address, with no proven pointer semantics.
+  REFERENCE_KIND_DATA_IMMEDIATE = 11;
+  // Jump asserted by a claim alone.
+  REFERENCE_KIND_JUMP = 12;
+  // Data reference asserted by a claim alone.
+  REFERENCE_KIND_DATA = 13;
+  // Method pointer held in a slot of a recovered virtual table; the source is the slot.
+  REFERENCE_KIND_TABLE_SLOT = 14;
+}
+
+// What supports a statement of an answer.
+enum RowSupport {
+  // Not declared.
+  ROW_SUPPORT_UNSPECIFIED = 0;
+  // The report alone records it.
+  ROW_SUPPORT_REPORT_CANDIDATE = 1;
+  // Effective claims state it, and none excludes it.
+  ROW_SUPPORT_CLAIM = 2;
+  // An effective claim excludes it, and its source outranks that of every statement of it.
+  // The arbitration policy of the project ranks them, whichever fact or stage each claim was decided at.
+  // A direct call, jump or branch the report decoded is a statement, ranked as the native analysis claims it.
+  // An observed or proven target refutes a closed set that leaves it out, unless a human closed the set.
+  ROW_SUPPORT_EXCLUDED_BY_CLAIM = 3;
+  // Claims disagree about it and their ranks do not decide, such as a tie or an exclusion that outranks no statement.
+  ROW_SUPPORT_CONTESTED = 4;
+}
+
+// Whether the analysis decoded an instruction at an address.
+enum InstructionStanding {
+  // Not declared.
+  INSTRUCTION_STANDING_UNSPECIFIED = 0;
+  // A decoded instruction starts at the address.
+  INSTRUCTION_STANDING_INSTRUCTION = 1;
+  // The address lies inside a decoded instruction.
+  INSTRUCTION_STANDING_INSIDE_INSTRUCTION = 2;
+  // No decoded block holds the address.
+  INSTRUCTION_STANDING_NOT_DECODED = 3;
+}
+
+// An address a query names, with the stage it is written in.
+//
+// The number carries presence: address zero is a file offset, so zero cannot stand for a forgotten number.
+message QueriedAddress {
+  // File or runtime image.
+  precision.location.v1.ImageStage stage = 1 [(buf.validate.field).enum.defined_only = true];
+  // Exact unsigned position; required.
+  optional uint64 address = 2;
+}
+
+// Lists the references that reach one address, or those one instruction or table slot makes.
+message ReferencesRequest {
+  // SHA-256 input identity, as load and analyze-static answer it.
+  string input = 1 [(buf.validate.field).string = {len: 64, pattern: "^[0-9a-f]{64}$"}];
+  // Additional entries of the analysis whose report answers, as given to AnalyzeStatic.
+  repeated uint64 entry_points = 2 [(buf.validate.field).repeated.max_items = 4096];
+  // Minimum string length of that analysis; absent selects the analyzer default.
+  optional uint32 minimum_string_characters = 3 [(buf.validate.field).uint32.gte = 1];
+  // The destination, or the source instruction or slot, with the stage it is written in.
+  QueriedAddress address = 4 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).cel = {
+      id: "queried.stage"
+      message: "the stage is missing: give --address-stage (address.stage)"
+      expression: "this.stage != 0"
+    },
+    (buf.validate.field).cel = {
+      id: "queried.number"
+      message: "the address is missing: give --address-address (address.address)"
+      expression: "has(this.address)"
+    }
+  ];
+  // Rows of one page; zero selects the default, and a larger size is coerced down to the maximum.
+  int32 page_size = 5 [(buf.validate.field).int32.gte = 0];
+  // Opaque token of the previous page; empty reads the first page.
+  string page_token = 6 [(buf.validate.field).string.max_len = 4096];
+  // Client byte budget of one page; the server coerces it down to its own api-response-size.
+  // Through MCP it bounds the text content, the marks of its texts included, and the structured content repeats it.
+  optional uint64 max_page_bytes = 7;
+}
+
+// What supports one relation between the source and the destination of a row.
+message RelationSupport {
+  // A call, a jump or a reference to data.
+  precision.annotation.v1.CrossReferenceKind relation = 1;
+  // What supports it.
+  RowSupport support = 2;
+  // Claims stating the relation, or disagreeing about it.
+  repeated string claim_ids = 3 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT];
+  // Claims excluding it, those of a closed set of targets included.
+  repeated string excluding_claim_ids = 4 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT];
+}
+
+// One source and one thing it refers to.
+//
+// Gap: the operand that carries the reference is not stated, because the report does not retain it.
+message Reference {
+  // The referring instruction, or the table slot holding a pointer.
+  precision.location.v1.StagedAddress source = 1;
+  // What it refers to; absent for a transfer whose destination is not known.
+  precision.location.v1.StagedAddress destination = 2;
+  // How it refers to it.
+  ReferenceKind kind = 3;
+  // What supports each relation of the row, in relation order.
+  repeated RelationSupport relations = 4;
+  // Entry addresses, in the runtime image, of the functions holding the source.
+  repeated uint64 containing_functions = 5;
+}
+
+// One page of references, ordered by source and then destination.
+message ReferencesResponse {
+  // The stored report the answer was read from.
+  precision.analysis.v1.StaticReportCitation report = 1;
+  // The analysis view the answer was made under.
+  precision.annotation.v1.AnalysisRevision revision = 2;
+  // What the answer covers.
+  QueryCoverage coverage = 3;
+  // Where the queried address stands.
+  AddressPlacement placement = 4;
+  // The queried address in the runtime image; absent for a file offset the image maps nowhere.
+  precision.location.v1.StagedAddress address = 5;
+  // The rows of this page.
+  repeated Reference references = 6;
+  // Rows of this page whose own encoding cannot fit the response bound.
+  repeated precision.pagination.v1.PageRefusal refusals = 7;
+  // Token of the next page; empty at the end of the listing.
+  string next_page_token = 8 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT];
+  // For ReferencesFrom, whether an instruction starts at the queried address; unspecified for ReferencesTo.
+  InstructionStanding source_standing = 9;
+}
+
+// Names the functions holding one address.
+message ContainingFunctionRequest {
+  // SHA-256 input identity, as load and analyze-static answer it.
+  string input = 1 [(buf.validate.field).string = {len: 64, pattern: "^[0-9a-f]{64}$"}];
+  // Additional entries of the analysis whose report answers, as given to AnalyzeStatic.
+  repeated uint64 entry_points = 2 [(buf.validate.field).repeated.max_items = 4096];
+  // Minimum string length of that analysis; absent selects the analyzer default.
+  optional uint32 minimum_string_characters = 3 [(buf.validate.field).uint32.gte = 1];
+  // The address, with the stage it is written in.
+  QueriedAddress address = 4 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).cel = {
+      id: "queried.stage"
+      message: "the stage is missing: give --address-stage (address.stage)"
+      expression: "this.stage != 0"
+    },
+    (buf.validate.field).cel = {
+      id: "queried.number"
+      message: "the address is missing: give --address-address (address.address)"
+      expression: "has(this.address)"
+    }
+  ];
+}
+
+// One function holding the queried address.
+message ContainingFunction {
+  // Entry address in the runtime image.
+  uint64 entry = 1;
+  // A report candidate holds it by its blocks, a claim by the coverage it states; contested when claims
+  // disagree on that coverage.
+  RowSupport support = 2;
+  // Claims stating the coverage of the entry.
+  repeated string claim_ids = 3 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT];
+}
+
+// The functions holding one address; a shared block has several.
+//
+// A file-backed address with no function here is in no block of the report and in no claimed coverage, contested
+// coverage included.
+message ContainingFunctionResponse {
+  // The stored report the answer was read from.
+  precision.analysis.v1.StaticReportCitation report = 1;
+  // The analysis view the answer was made under.
+  precision.annotation.v1.AnalysisRevision revision = 2;
+  // What the answer covers.
+  QueryCoverage coverage = 3;
+  // Where the queried address stands.
+  AddressPlacement placement = 4;
+  // The queried address in the runtime image; absent for a file offset the image maps nowhere.
+  precision.location.v1.StagedAddress address = 5;
+  // The functions holding it, in entry order.
+  repeated ContainingFunction functions = 6;
+}
+
+// The standing of a name among the names of one function.
+enum FunctionNameRole {
+  // Not declared.
+  FUNCTION_NAME_ROLE_UNSPECIFIED = 0;
+  // The effective primary name.
+  FUNCTION_NAME_ROLE_PRIMARY = 1;
+  // A name kept beside the primary one.
+  FUNCTION_NAME_ROLE_ALIAS = 2;
+  // One of the tied primary names, none of which is effective.
+  FUNCTION_NAME_ROLE_CONTESTED = 3;
+}
+
+// One name of a function and the claims that assert it.
+message FunctionName {
+  // The name.
+  string name = 1 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_RECORD];
+  // Whether it is the primary name, an alias or a candidate of a tie.
+  FunctionNameRole role = 2;
+  // Stage of the address the name was set at.
+  precision.location.v1.ImageStage stage = 3;
+  // Claims asserting the name.
+  repeated string claim_ids = 4 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT];
+  // Runtime address the name is set at, stated on the names of a code line.
+  optional uint64 address = 5;
+}
+
+// One return property claims give a function at one stage, and the claims that assert it.
+message FunctionReturn {
+  // Whether execution can return to the caller.
+  precision.annotation.v1.ReturnBehavior behavior = 1;
+  // Claims asserting it.
+  repeated string claim_ids = 2 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT];
+  // Stage of the address it was decided at.
+  precision.location.v1.ImageStage stage = 3;
+  // Claimed, or contested when claims tie at that stage.
+  RowSupport support = 4;
+}
+
+// Lists and searches the functions of one input.
+//
+// The functions are the candidates of the report and the entries claims give coverage to, contested or not.
+message ListFunctionsRequest {
+  // SHA-256 input identity, as load and analyze-static answer it.
+  string input = 1 [(buf.validate.field).string = {len: 64, pattern: "^[0-9a-f]{64}$"}];
+  // Additional entries of the analysis whose report answers, as given to AnalyzeStatic.
+  repeated uint64 entry_points = 2 [(buf.validate.field).repeated.max_items = 4096];
+  // Minimum string length of that analysis; absent selects the analyzer default.
+  optional uint32 minimum_string_characters = 3 [(buf.validate.field).uint32.gte = 1];
+  // Lowest entry kept, with the stage it is written in.
+  QueriedAddress first = 4 [
+    (buf.validate.field).cel = {
+      id: "queried.stage"
+      message: "the stage is missing: give --first-stage (first.stage)"
+      expression: "this.stage != 0"
+    },
+    (buf.validate.field).cel = {
+      id: "queried.number"
+      message: "the address is missing: give --first-address (first.address)"
+      expression: "has(this.address)"
+    }
+  ];
+  // Highest entry kept, with the stage it is written in; not below the first.
+  QueriedAddress last = 5 [
+    (buf.validate.field).cel = {
+      id: "queried.stage"
+      message: "the stage is missing: give --last-stage (last.stage)"
+      expression: "this.stage != 0"
+    },
+    (buf.validate.field).cel = {
+      id: "queried.number"
+      message: "the address is missing: give --last-address (last.address)"
+      expression: "has(this.address)"
+    }
+  ];
+  // What a name of a kept function, or its import, satisfies; absent keeps every function.
+  oneof name_filter {
+    // Case-sensitive text it contains.
+    string literal = 6 [(buf.validate.field).string = {min_len: 1, max_len: 4096}];
+    // Regular expression it matches, in linear time and within the query pattern bounds.
+    string pattern = 7 [(buf.validate.field).string = {min_len: 1, max_len: 4096}];
+  }
+  // Functions of one page; zero selects the default, and a larger size is coerced down to the maximum.
+  int32 page_size = 8 [(buf.validate.field).int32.gte = 0];
+  // Opaque token of the previous page; empty reads the first page.
+  string page_token = 9 [(buf.validate.field).string.max_len = 4096];
+  // Client byte budget of one page; the server coerces it down to its own api-response-size.
+  // Through MCP it bounds the text content, the marks of its texts included, and the structured content repeats it.
+  optional uint64 max_page_bytes = 10;
+}
+
+// One function of the listing.
+message Function {
+  // Entry address in the runtime image.
+  uint64 entry = 1;
+  // Names the effective facts give the entry, at either stage.
+  repeated FunctionName names = 2;
+  // Where an entry-jump thunk hypothesis leads.
+  precision.analysis.v1.TransferResolution thunk = 3;
+  // module!symbol of the import a thunk reaches; a name of the image, not a claim.
+  optional string import = 4 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_PROGRAM];
+  // Evidence that introduced the report candidate, empty for an entry only claims give.
+  repeated precision.analysis.v1.StaticSeedOrigin seed_origins = 5;
+  // Blocks of the report candidate, absent for an entry only claims give.
+  optional uint64 block_count = 6;
+  // Return properties claims give the entry, one for each stage and tied value; none when no claim states one.
+  repeated FunctionReturn returns = 7;
+  // Whether the report alone gives the entry its coverage, or claims do, or claims disagree on it.
+  RowSupport coverage = 8;
+  // Claims stating its coverage.
+  repeated string coverage_claim_ids = 9 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT];
+}
+
+// One page of the kept functions, in entry order.
+message ListFunctionsResponse {
+  // The stored report the answer was read from.
+  precision.analysis.v1.StaticReportCitation report = 1;
+  // The analysis view the answer was made under.
+  precision.annotation.v1.AnalysisRevision revision = 2;
+  // What the answer covers.
+  QueryCoverage coverage = 3;
+  // The functions of this page.
+  repeated Function functions = 4;
+  // Functions of this page whose own encoding cannot fit the response bound.
+  repeated precision.pagination.v1.PageRefusal refusals = 5;
+  // Token of the next page; empty at the end of the listing.
+  string next_page_token = 6 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT];
+}
+
+// Reads the code of the function holding one address, one page of instructions at a time.
+message DisassembleFunctionRequest {
+  // SHA-256 input identity, as load and analyze-static answer it.
+  string input = 1 [(buf.validate.field).string = {len: 64, pattern: "^[0-9a-f]{64}$"}];
+  // Additional entries of the analysis whose report answers, as given to AnalyzeStatic.
+  repeated uint64 entry_points = 2 [(buf.validate.field).repeated.max_items = 4096];
+  // Minimum string length of that analysis; absent selects the analyzer default.
+  optional uint32 minimum_string_characters = 3 [(buf.validate.field).uint32.gte = 1];
+  // The entry of the function, or any address inside it, with the stage it is written in.
+  //
+  // An entry selects its function; another address selects the highest entry not above it that holds it, and the
+  // lowest holder when every one is above it.
+  QueriedAddress address = 4 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).cel = {
+      id: "queried.stage"
+      message: "the stage is missing: give --address-stage (address.stage)"
+      expression: "this.stage != 0"
+    },
+    (buf.validate.field).cel = {
+      id: "queried.number"
+      message: "the address is missing: give --address-address (address.address)"
+      expression: "has(this.address)"
+    }
+  ];
+  // Instructions of one page; zero selects the default, and a larger size is coerced down to the maximum.
+  int32 page_size = 5 [(buf.validate.field).int32.gte = 0];
+  // Opaque token of the previous page; empty reads the first page.
+  string page_token = 6 [(buf.validate.field).string.max_len = 4096];
+  // Client byte budget of one page; the server coerces it down to its own api-response-size.
+  // Through MCP it bounds the text content, the marks of its texts included, and the structured content repeats it.
+  optional uint64 max_page_bytes = 7;
+}
+
+// Reads the code of a range of addresses, one page of instructions at a time.
+message DisassembleRangeRequest {
+  // SHA-256 input identity, as load and analyze-static answer it.
+  string input = 1 [(buf.validate.field).string = {len: 64, pattern: "^[0-9a-f]{64}$"}];
+  // Additional entries of the analysis whose report answers, as given to AnalyzeStatic.
+  repeated uint64 entry_points = 2 [(buf.validate.field).repeated.max_items = 4096];
+  // Minimum string length of that analysis; absent selects the analyzer default.
+  optional uint32 minimum_string_characters = 3 [(buf.validate.field).uint32.gte = 1];
+  // First address of the range, with the stage it is written in.
+  //
+  // A range whose first address lies in no block and no claimed range is decoded from that address.
+  QueriedAddress first = 4 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).cel = {
+      id: "queried.stage"
+      message: "the stage is missing: give --first-stage (first.stage)"
+      expression: "this.stage != 0"
+    },
+    (buf.validate.field).cel = {
+      id: "queried.number"
+      message: "the address is missing: give --first-address (first.address)"
+      expression: "has(this.address)"
+    }
+  ];
+  // Last address of the range, included and not below the first.
+  QueriedAddress last = 5 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).cel = {
+      id: "queried.stage"
+      message: "the stage is missing: give --last-stage (last.stage)"
+      expression: "this.stage != 0"
+    },
+    (buf.validate.field).cel = {
+      id: "queried.number"
+      message: "the address is missing: give --last-address (last.address)"
+      expression: "has(this.address)"
+    }
+  ];
+  // Instructions of one page; zero selects the default, and a larger size is coerced down to the maximum.
+  int32 page_size = 6 [(buf.validate.field).int32.gte = 0];
+  // Opaque token of the previous page; empty reads the first page.
+  string page_token = 7 [(buf.validate.field).string.max_len = 4096];
+  // Client byte budget of one page; the server coerces it down to its own api-response-size.
+  // Through MCP it bounds the text content, the marks of its texts included, and the structured content repeats it.
+  optional uint64 max_page_bytes = 8;
+}
+
+// One comment claims give an address.
+message CodeComment {
+  // The comment.
+  string text = 1 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_RECORD];
+  // Stage of the address it was written at.
+  precision.location.v1.ImageStage stage = 2;
+  // The class of its source.
+  precision.annotation.v1.SourceClass source = 3;
+  // The claim that asserts it.
+  string claim_id = 4 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT];
+  // Runtime address the comment is at: the line's own, or one the line covers.
+  uint64 address = 5;
+}
+
+// A string of the stored report at an address an instruction refers to.
+message CodeString {
+  // Encoding the bytes are read in.
+  precision.analysis.v1.StaticStringEncoding encoding = 1;
+  // Decoded text without the terminator.
+  string text = 2 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_PROGRAM];
+}
+
+// One thing an instruction refers to, with what the product knows about it.
+message CodeReference {
+  // What it refers to; absent for a transfer whose destination is not known.
+  precision.location.v1.StagedAddress destination = 1;
+  // How it refers to it.
+  ReferenceKind kind = 2;
+  // What supports each relation, in relation order.
+  repeated RelationSupport relations = 3;
+  // Names the effective facts give the destination.
+  repeated FunctionName destination_names = 4;
+  // module!symbol of the import the destination is the slot of, or that a thunk at the destination reaches.
+  optional string import = 5 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_PROGRAM];
+  // Strings of the report at the destination, one for each encoding it is read in.
+  repeated CodeString strings = 6;
+  // Indexes of the switch table that lead to the destination.
+  repeated uint32 cases = 7;
+}
+
+// One transfer from the functions of a block into its first instruction.
+message CodeSource {
+  // The transferring instruction, in the runtime image.
+  uint64 source = 1;
+  // A branch, a jump to another entry or a switch case.
+  ReferenceKind kind = 2;
+  // Indexes of the switch table that lead here.
+  repeated uint32 cases = 3;
+  // What supports the jump.
+  RowSupport support = 4;
+}
+
+// What is true of the instructions from one line to the next block header.
+//
+// A header starts at each block of the report or of a claimed coverage, at each instruction that does not follow the
+// line before it, and where the functions holding the instructions or their support change.
+// The report ends a block at each call: the return point of a call starts no header unless a transfer reaches it.
+message CodeBlock {
+  // Functions holding these instructions, in entry order; several share them, none for code no function holds.
+  //
+  // A candidate of the report holds an instruction its block decodes, and a claim one its coverage holds.
+  //
+  // Contested means that claims on the coverage of the entry disagree about these instructions.
+  repeated ContainingFunction functions = 1;
+  // Transfers from those functions into the first instruction, in source order; calls are not listed.
+  repeated CodeSource sources = 2;
+}
+
+// One instruction of a code view.
+message CodeLine {
+  // The instruction.
+  precision.analysis.v1.InstructionLine instruction = 1;
+  // Present on the first instruction of a block.
+  CodeBlock block = 2;
+  // Names the effective facts give the addresses the line covers, in address order.
+  //
+  // A line covers its own bytes and those after it that no block holds, up to the next line.
+  repeated FunctionName names = 3;
+  // Comments the effective facts give the addresses the line covers, in address order.
+  repeated CodeComment comments = 4;
+  // What the instruction refers to.
+  repeated CodeReference references = 5;
+}
+
+// One page of the code of a function or of a range, in address order.
+//
+// The lines are the union of the decodes of the blocks of the view, each block from its start to its end.
+// A claimed range is decoded too, from its start to the next block or to its end, wherever no block holds it, and
+// from its start to the end of the block when that start lies inside one.
+// Bytes neither a block nor a claim holds are decoded between two of those: from the end of what stands before
+// them, or from the first address of a range that lies in them.
+// Instructions that overlap are each listed once, at their own address.
+message CodeResponse {
+  // The stored report the answer was read from.
+  precision.analysis.v1.StaticReportCitation report = 1;
+  // The analysis view the answer was made under.
+  precision.annotation.v1.AnalysisRevision revision = 2;
+  // What the answer covers.
+  QueryCoverage coverage = 3;
+  // The names the token type indexes of the instructions stand for.
+  precision.analysis.v1.TokenLegend legend = 4;
+  // For a function, where the queried address stands.
+  AddressPlacement placement = 5;
+  // For a function, the queried address in the runtime image.
+  precision.location.v1.StagedAddress address = 6;
+  // For a function, the function shown.
+  Function function = 7;
+  // For a function, the entries of every function holding the queried address, in entry order.
+  repeated uint64 containing_functions = 8;
+  // The instructions of this page.
+  repeated CodeLine lines = 9;
+  // Instructions of this page whose own encoding cannot fit the response bound.
+  repeated precision.pagination.v1.PageRefusal refusals = 10;
+  // Token of the next page; empty at the end of the code.
+  string next_page_token = 11 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT];
+}
+
+// Focused reads over one analysis view.
+service QueryService {
+  // Lists and searches the functions of an input. First run analyze-static on it, with the summary view.
+  rpc ListFunctions(ListFunctionsRequest) returns (ListFunctionsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (precision.registry.v1.operation) = {
+      effect: EFFECT_CLASS_READ
+      cli_name: "list-functions"
+      mcp: MCP_EXPOSURE_TOOL
+    };
+  }
+
+  // Searches the strings code references. First run analyze-static on the input, with the summary view.
+  rpc SearchStrings(SearchStringsRequest) returns (SearchStringsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (precision.registry.v1.operation) = {
+      effect: EFFECT_CLASS_READ
+      cli_name: "search-strings"
+      mcp: MCP_EXPOSURE_TOOL
+    };
+  }
+
+  // Lists the references that reach an address. First run analyze-static on the input, with the summary view.
+  //
+  // Gap: of the pointers held in data, only the method slots of recovered virtual tables are listed.
+  rpc ReferencesTo(ReferencesRequest) returns (ReferencesResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (precision.registry.v1.operation) = {
+      effect: EFFECT_CLASS_READ
+      cli_name: "references-to"
+      mcp: MCP_EXPOSURE_TOOL
+    };
+  }
+
+  // Lists the references an instruction or table slot makes. First run analyze-static, with the summary view.
+  rpc ReferencesFrom(ReferencesRequest) returns (ReferencesResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (precision.registry.v1.operation) = {
+      effect: EFFECT_CLASS_READ
+      cli_name: "references-from"
+      mcp: MCP_EXPOSURE_TOOL
+    };
+  }
+
+  // Shows the code of the function holding an address. First run analyze-static, with the summary view.
+  rpc DisassembleFunction(DisassembleFunctionRequest) returns (CodeResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (precision.registry.v1.operation) = {
+      effect: EFFECT_CLASS_READ
+      cli_name: "disassemble-function"
+      mcp: MCP_EXPOSURE_TOOL
+    };
+  }
+
+  // Shows the code of a range of addresses. First run analyze-static on the input, with the summary view.
+  rpc DisassembleRange(DisassembleRangeRequest) returns (CodeResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (precision.registry.v1.operation) = {
+      effect: EFFECT_CLASS_READ
+      cli_name: "disassemble-range"
+      mcp: MCP_EXPOSURE_TOOL
+    };
+  }
+
+  // Names the functions holding an address. First run analyze-static on the input, with the summary view.
+  rpc ContainingFunction(ContainingFunctionRequest) returns (ContainingFunctionResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (precision.registry.v1.operation) = {
+      effect: EFFECT_CLASS_READ
+      cli_name: "containing-function"
+      mcp: MCP_EXPOSURE_TOOL
+    };
+  }
+}

@@ -1,0 +1,127 @@
+syntax = "proto3";
+
+// The task model of the operations that run long.
+//
+// An operation the registry marks as long running is offered as a task: the call returns a task that the client
+// polls, reads the result of, or cancels. The model mirrors the tasks extension of MCP, so the MCP adapter maps a
+// task to its own task type and back without loss.
+package precision.operation.v1;
+
+import "buf/validate/validate.proto";
+import "precision/registry/v1/registry.proto";
+
+// Where a task stands.
+enum TaskStatus {
+  // Not declared.
+  TASK_STATUS_UNSPECIFIED = 0;
+  // The task is running.
+  TASK_STATUS_WORKING = 1;
+  // The task waits for an answer of its client.
+  TASK_STATUS_INPUT_REQUIRED = 2;
+  // The task ended and its result can be read.
+  TASK_STATUS_COMPLETED = 3;
+  // The task ended with an error.
+  TASK_STATUS_FAILED = 4;
+  // The task was cancelled.
+  TASK_STATUS_CANCELLED = 5;
+}
+
+// A long running operation as the client follows it.
+message Task {
+  // Identifier of the task, given by the daemon.
+  string task_id = 1 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT];
+  // Where the task stands.
+  TaskStatus status = 2;
+  // A line that says what the task is doing or why it ended.
+  string status_message = 3 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_MIXED];
+  // When the task was created, as an RFC 3339 text.
+  string created_at = 4 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT];
+  // When the task last changed, as an RFC 3339 text.
+  string last_updated_at = 5 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT];
+  // How long the daemon keeps the task after it ended, in milliseconds; absent when it keeps it as long as it can.
+  optional uint32 ttl_ms = 6;
+  // How long the client should wait between two polls, in milliseconds.
+  optional uint32 poll_interval_ms = 7;
+  // The response of the operation as ProtoJSON text, present once the task completed.
+  optional string result_json = 8 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_MIXED];
+}
+
+// Asks for one task.
+message GetTaskRequest {
+  // Identifier of the task.
+  string task_id = 1 [(buf.validate.field).string = {min_len: 1, max_len: 128}];
+}
+
+// The task asked for.
+message GetTaskResponse {
+  // The task.
+  Task task = 1;
+}
+
+// Asks to cancel one task.
+message CancelTaskRequest {
+  // Identifier of the task.
+  string task_id = 1 [(buf.validate.field).string = {min_len: 1, max_len: 128}];
+}
+
+// The task after the cancellation.
+message CancelTaskResponse {
+  // The task.
+  Task task = 1;
+}
+
+// Asks for the tasks the daemon knows.
+message ListTasksRequest {
+  // Where the previous page ended; absent for the first page.
+  optional string cursor = 1 [(buf.validate.field).string.max_len = 256];
+}
+
+// A page of tasks.
+message ListTasksResponse {
+  // The tasks of the page.
+  repeated Task tasks = 1;
+  // Where the next page starts; absent after the last page.
+  optional string next_cursor = 2 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT];
+}
+
+// Operations on the tasks of long running operations.
+service TaskService {
+  // Reads one task.
+  rpc GetTask(GetTaskRequest) returns (GetTaskResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (precision.registry.v1.operation) = {
+      effect: EFFECT_CLASS_READ
+      cli_name: "task"
+      mcp: MCP_EXPOSURE_TOOL
+    };
+  }
+
+  // Cancels a task that has not ended.
+  rpc CancelTask(CancelTaskRequest) returns (CancelTaskResponse) {
+    option idempotency_level = IDEMPOTENT;
+    option (precision.registry.v1.operation) = {
+      effect: EFFECT_CLASS_CONTROL
+      cli_name: "task-cancel"
+      mcp: MCP_EXPOSURE_TOOL
+    };
+  }
+
+  // Lists the tasks the daemon knows.
+  rpc ListTasks(ListTasksRequest) returns (ListTasksResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (precision.registry.v1.operation) = {
+      effect: EFFECT_CLASS_READ
+      cli_name: "tasks"
+      mcp: MCP_EXPOSURE_TOOL
+    };
+  }
+}
+
+// The remedy of a refusal, in its error detail: what the caller can do, apart from the message.
+// The message may quote the program or a record; the remedy never does.
+message RefusalRemedy {
+  option (precision.registry.v1.refusal_detail) = true;
+
+  // A sentence of the product.
+  string remedy = 1 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT];
+}

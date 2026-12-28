@@ -1,0 +1,96 @@
+syntax = "proto3";
+
+// The project as a whole: its checkpoints in version control and its state.
+package precision.project.v1;
+
+import "precision/registry/v1/registry.proto";
+
+// How much of the attribution record of a change is kept.
+enum TrackingLevel {
+  // Not declared.
+  TRACKING_LEVEL_UNSPECIFIED = 0;
+  // Every field: client, author, language model presence, model and decision origin.
+  TRACKING_LEVEL_COMPLETE = 1;
+  // The client and who made the decision, a human or a language model.
+  TRACKING_LEVEL_REDUCED = 2;
+  // The client only.
+  TRACKING_LEVEL_MINIMAL = 3;
+}
+
+// A git operation that stopped before its conclusion.
+enum GitOperation {
+  // Not declared.
+  GIT_OPERATION_UNSPECIFIED = 0;
+  // A merge.
+  GIT_OPERATION_MERGE = 1;
+  // A cherry-pick.
+  GIT_OPERATION_CHERRY_PICK = 2;
+  // A revert.
+  GIT_OPERATION_REVERT = 3;
+  // A rebase.
+  GIT_OPERATION_REBASE = 4;
+  // A mailbox application.
+  GIT_OPERATION_APPLY_MAILBOX = 5;
+  // A bisection.
+  GIT_OPERATION_BISECT = 6;
+  // Unmerged index entries without a recorded operation.
+  GIT_OPERATION_UNMERGED_ENTRIES = 7;
+}
+
+// Asks for a checkpoint of the changes made since the last one.
+message CheckpointRequest {}
+
+// The checkpoint that was made.
+message CheckpointResponse {
+  // Identifier of the commit in the version control of the project, absent when nothing was waiting.
+  optional string revision = 1 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT];
+  // Number of the first entry of the journal the checkpoint covers.
+  optional uint64 first_sequence = 2;
+  // Number of the last entry of the journal the checkpoint covers.
+  optional uint64 last_sequence = 3;
+  // Git operation in progress that postponed the changes waiting for a checkpoint, absent when none did.
+  optional GitOperation postponed_by = 4;
+}
+
+// Asks for the state of the project.
+message GetStatusRequest {}
+
+// The state of the project.
+message GetStatusResponse {
+  // How much of the attribution of a change is kept.
+  TrackingLevel tracking_level = 1;
+  // Whether the project is versioned.
+  bool versioning_enabled = 2;
+  // Number of the last entry of the journal, absent when the journal is empty.
+  optional uint64 journal_sequence = 3;
+  // Identifier of the commit the branch of the project points at, absent without a commit.
+  optional string branch_tip = 4 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT];
+  // Whether changes are waiting for a checkpoint.
+  bool checkpoint_pending = 5;
+  // Identities of the inputs of the project, each the SHA-256 of its content in lowercase hexadecimal.
+  repeated string inputs = 6 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT];
+  // Git operation in progress in the repository, absent when none is.
+  optional GitOperation git_operation = 7;
+}
+
+// Operations on the project as a whole.
+service ProjectService {
+  // Commits the changes made since the last checkpoint to the version control of the project.
+  rpc Checkpoint(CheckpointRequest) returns (CheckpointResponse) {
+    option (precision.registry.v1.operation) = {
+      effect: EFFECT_CLASS_VERSION
+      cli_name: "checkpoint"
+      mcp: MCP_EXPOSURE_TOOL
+    };
+  }
+
+  // Reads the state of the project.
+  rpc GetStatus(GetStatusRequest) returns (GetStatusResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (precision.registry.v1.operation) = {
+      effect: EFFECT_CLASS_READ
+      cli_name: "status"
+      mcp: MCP_EXPOSURE_TOOL
+    };
+  }
+}

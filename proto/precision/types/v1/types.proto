@@ -1,0 +1,385 @@
+syntax = "proto3";
+package precision.types.v1;
+
+import "buf/validate/validate.proto";
+import "precision/registry/v1/registry.proto";
+
+// Address-independent semantic type identity.
+message TypeRef {
+  // Source-scoped type identifier in canonical lowercase hexadecimal.
+  string type_id = 1 [
+    (precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT,
+    (buf.validate.field).string = {len: 64, pattern: "^[0-9a-f]{64}$"}
+  ];
+}
+
+// Independently arbitrated property of one record field.
+enum FieldProperty {
+  // No property selected.
+  FIELD_PROPERTY_UNSPECIFIED = 0;
+  // Explicit field membership.
+  FIELD_PROPERTY_PRESENCE = 1;
+  // Display name.
+  FIELD_PROPERTY_NAME = 2;
+  // Referenced semantic type.
+  FIELD_PROPERTY_TYPE = 3;
+  // Bit displacement within the record.
+  FIELD_PROPERTY_OFFSET = 4;
+  // Width in bits.
+  FIELD_PROPERTY_SIZE = 5;
+}
+
+// Source-local field identity and its independent property.
+message FieldComponent {
+  // Stable source-local field identity.
+  uint32 index = 1;
+  // Independent property, excluding unspecified and unknown values.
+  FieldProperty property = 2 [(buf.validate.field).enum = {defined_only: true, not_in: [0]}];
+}
+
+// Source type's semantic encoding, independent of its width.
+enum PrimitiveEncoding {
+  // Encoding is absent.
+  PRIMITIVE_ENCODING_UNSPECIFIED = 0;
+  // No value.
+  PRIMITIVE_ENCODING_VOID = 1;
+  // Boolean truth value.
+  PRIMITIVE_ENCODING_BOOLEAN = 2;
+  // Signed integer.
+  PRIMITIVE_ENCODING_SIGNED_INTEGER = 3;
+  // Unsigned integer.
+  PRIMITIVE_ENCODING_UNSIGNED_INTEGER = 4;
+  // Floating-point value.
+  PRIMITIVE_ENCODING_FLOAT = 5;
+  // Complex floating-point pair.
+  PRIMITIVE_ENCODING_COMPLEX_FLOAT = 6;
+  // Character with source-defined signedness.
+  PRIMITIVE_ENCODING_CHARACTER = 7;
+  // Signed character.
+  PRIMITIVE_ENCODING_SIGNED_CHARACTER = 8;
+  // Unsigned character.
+  PRIMITIVE_ENCODING_UNSIGNED_CHARACTER = 9;
+}
+// Declared record category.
+enum RecordKind {
+  // Category is absent.
+  RECORD_KIND_UNSPECIFIED = 0;
+  // Structure declaration.
+  RECORD_KIND_STRUCTURE = 1;
+  // Class declaration.
+  RECORD_KIND_CLASS = 2;
+  // Union declaration.
+  RECORD_KIND_UNION = 3;
+}
+// C++ reference category.
+enum ReferenceKind {
+  // Category is absent.
+  REFERENCE_KIND_UNSPECIFIED = 0;
+  // Lvalue reference.
+  REFERENCE_KIND_LVALUE = 1;
+  // Rvalue reference.
+  REFERENCE_KIND_RVALUE = 2;
+}
+// One semantic qualifier.
+enum Qualifier {
+  // Qualifier is absent.
+  QUALIFIER_UNSPECIFIED = 0;
+  // Immutable access.
+  QUALIFIER_CONST = 1;
+  // Observable access.
+  QUALIFIER_VOLATILE = 2;
+  // Restricted aliasing.
+  QUALIFIER_RESTRICT = 3;
+}
+// Fixed or variadic parameter-list declaration.
+enum ParameterListKind {
+  // Declaration is absent.
+  PARAMETER_LIST_KIND_UNSPECIFIED = 0;
+  // No additional arguments.
+  PARAMETER_LIST_KIND_FIXED = 1;
+  // Additional arguments permitted.
+  PARAMETER_LIST_KIND_VARIADIC = 2;
+}
+// Explicit field membership, distinct from an absent assertion.
+enum FieldPresence {
+  // Membership is absent.
+  FIELD_PRESENCE_UNSPECIFIED = 0;
+  // Declared member.
+  FIELD_PRESENCE_PRESENT = 1;
+  // Removed member.
+  FIELD_PRESENCE_ABSENT = 2;
+}
+// Extent unavailable in the source.
+message UnknownExtent {}
+// Array element and independently known constant extent.
+message ArrayShape {
+  // Referenced element type.
+  TypeRef element = 1 [(buf.validate.field).required = true];
+  // Unknown and explicitly zero counts remain distinct.
+  oneof extent {
+    option (buf.validate.oneof).required = true;
+    // Source provides no constant extent.
+    UnknownExtent unknown = 2;
+    // Exact element count, including zero.
+    uint64 count = 3;
+  }
+}
+// C++ reference type.
+message ReferenceShape {
+  // Referenced semantic type.
+  TypeRef target = 1 [(buf.validate.field).required = true];
+  // Lvalue or rvalue reference.
+  ReferenceKind category = 2 [(buf.validate.field).enum = {defined_only: true, not_in: [0]}];
+}
+// Pointer to a data or function member of a class.
+message MemberPointerShape {
+  // Containing class identity, including incomplete declarations.
+  TypeRef containing_type = 1 [(buf.validate.field).required = true];
+  // Referenced data or function type.
+  TypeRef target = 2 [(buf.validate.field).required = true];
+}
+// Enumeration with an optional underlying type.
+message EnumerationShape {
+  // Source-declared underlying type, absent when unspecified.
+  TypeRef underlying = 1;
+}
+// One qualifier applied to another type.
+message QualifiedShape {
+  // Referenced semantic type.
+  TypeRef target = 1 [(buf.validate.field).required = true];
+  // Applied qualifier.
+  Qualifier qualifier = 2 [(buf.validate.field).enum = {defined_only: true, not_in: [0]}];
+}
+// Function shape; parameter and output assertions remain independent.
+message FunctionShape {}
+// Address-independent semantic type shape.
+message TypeShape {
+  // Shape and its direct referenced types.
+  oneof shape {
+    option (buf.validate.oneof).required = true;
+    // Primitive value encoding.
+    PrimitiveEncoding primitive = 1 [(buf.validate.field).enum = {defined_only: true, not_in: [0]}];
+    // Referenced pointee type.
+    TypeRef pointer = 2;
+    // C++ reference type.
+    ReferenceShape reference = 3;
+    // Element and extent.
+    ArrayShape array = 4;
+    // Declared record category.
+    RecordKind record = 5 [(buf.validate.field).enum = {defined_only: true, not_in: [0]}];
+    // Optional underlying integer type.
+    EnumerationShape enumeration = 6;
+    // Referenced aliased type.
+    TypeRef alias = 7;
+    // Qualified type.
+    QualifiedShape qualified = 8;
+    // Function declaration.
+    FunctionShape function = 9;
+    // Containing class and referenced member type.
+    MemberPointerShape member_pointer = 10;
+  }
+}
+// Parameter or output identity and its semantic type.
+message IndexedType {
+  // Zero-based parameter or output index.
+  uint32 index = 1;
+  // Referenced type.
+  TypeRef type = 2 [(buf.validate.field).required = true];
+}
+// One independently asserted prototype property.
+message PrototypeAssertion {
+  // Property value.
+  oneof assertion {
+    option (buf.validate.oneof).required = true;
+    // Assigned function type.
+    TypeRef type = 1;
+    // Parameter type.
+    IndexedType parameter_type = 2;
+    // Output type.
+    IndexedType return_type = 3;
+    // Exact fixed parameter count.
+    uint64 parameter_count = 4;
+    // Fixed or variadic declaration.
+    ParameterListKind parameter_list = 5 [(buf.validate.field).enum = {defined_only: true, not_in: [0]}];
+  }
+}
+// One field's explicit membership.
+message FieldPresenceValue {
+  // Source-local field identity.
+  uint32 index = 1;
+  // Explicit membership.
+  FieldPresence presence = 2 [(buf.validate.field).enum = {defined_only: true, not_in: [0]}];
+}
+// One field's display name.
+message FieldNameValue {
+  // Source-local field identity.
+  uint32 index = 1;
+  // Bounded display name.
+  string name = 2 [
+    (precision.registry.v1.text_origin) = TEXT_ORIGIN_RECORD,
+    (buf.validate.field).string = {min_len: 1, max_bytes: 4096}
+  ];
+}
+// One field's referenced semantic type.
+message FieldTypeValue {
+  // Source-local field identity.
+  uint32 index = 1;
+  // Referenced semantic type.
+  TypeRef type = 2 [(buf.validate.field).required = true];
+}
+// One field's bit displacement or width.
+message FieldBits {
+  // Source-local field identity.
+  uint32 index = 1;
+  // Bit quantity, including zero.
+  uint64 bits = 2;
+}
+// One independently asserted data assignment or semantic type property.
+message DataTypeAssertion {
+  // Property value; lower bounds remain separate from exact widths.
+  oneof assertion {
+    option (buf.validate.oneof).required = true;
+    // Assigned type.
+    TypeRef type = 1;
+    // Semantic shape.
+    TypeShape shape = 2;
+    // Exact width in bits.
+    uint64 size = 3;
+    // Required minimum width in bits.
+    uint64 minimum_size = 4;
+    // Explicit field membership.
+    FieldPresenceValue field_presence = 5;
+    // Field display name.
+    FieldNameValue field_name = 6;
+    // Referenced field type.
+    FieldTypeValue field_type = 7;
+    // Field bit displacement.
+    FieldBits field_offset = 8;
+    // Exact field width in bits.
+    FieldBits field_size = 9;
+    // Required minimum field width in bits.
+    FieldBits field_minimum_size = 10;
+    // Address-independent function type component.
+    PrototypeAssertion prototype = 11;
+    // Exact decoded integer observation constraining the assigned type.
+    IntegerValue observed_integer = 12;
+    // Exact decoded integer observation constraining a field type.
+    FieldIntegerObservation field_observed_integer = 13;
+  }
+}
+// Data declaration or observation and every supporting claim.
+message DataTypeSupport {
+  // Semantic property value.
+  DataTypeAssertion assertion = 1;
+  // Supporting claim identifiers, sorted.
+  repeated string claims = 2 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT];
+}
+// Prototype property and every supporting claim.
+message PrototypeSupport {
+  // Semantic property value.
+  PrototypeAssertion assertion = 1;
+  // Supporting claim identifiers, sorted.
+  repeated string claims = 2 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT];
+}
+
+// Complete type widths establish incompatibility.
+message TypeWidthMismatch {
+  // First consulted definition.
+  TypeRef left = 1;
+  // Second consulted definition.
+  TypeRef right = 2;
+  // First complete width in bits.
+  uint64 left_bits = 3;
+  // Second complete width in bits.
+  uint64 right_bits = 4;
+}
+// Known semantic shape properties establish incompatibility.
+message TypeShapeMismatch {
+  // First consulted definition.
+  TypeRef left = 1;
+  // Second consulted definition.
+  TypeRef right = 2;
+  // First semantic shape.
+  TypeShape left_shape = 3;
+  // Second semantic shape.
+  TypeShape right_shape = 4;
+}
+// Typed incompatibility witness.
+message TypeMismatch {
+  // Exact incompatible property.
+  oneof mismatch {
+    // Complete widths differ.
+    TypeWidthMismatch width = 1;
+    // Semantic shapes differ.
+    TypeShapeMismatch shape = 2;
+  }
+}
+// Same identity or known compatible non-nominal shapes.
+message CompatibleTypeComparison {}
+// Incomplete, nominal or cyclic definitions prevent a conclusion.
+message UnknownTypeComparison {}
+// Semantic relation and every consulted definition identity.
+message TypeComparison {
+  // Established relation or explicit uncertainty.
+  oneof relation {
+    // Same identity or known compatible properties.
+    CompatibleTypeComparison compatible = 1;
+    // Exact incompatible property.
+    TypeMismatch incompatible = 2;
+    // Relation is unproven.
+    UnknownTypeComparison unknown = 3;
+  }
+  // Consulted definitions in canonical identity order.
+  repeated TypeRef definitions = 4;
+}
+
+// Exact semantic integer in canonical two's-complement byte form.
+message IntegerValue {
+  // Minimal signed big-endian bytes; zero is one zero byte.
+  bytes signed_bytes_be = 1 [
+    (precision.registry.v1.text_origin) = TEXT_ORIGIN_RECORD,
+    (buf.validate.field).bytes = {min_len: 1, max_len: 2147483647}
+  ];
+}
+// Integer observation attached to one independently asserted field type.
+message FieldIntegerObservation {
+  // Source-local field identity.
+  uint32 index = 1;
+  // Exact decoded mathematical integer.
+  IntegerValue value = 2 [(buf.validate.field).required = true];
+}
+// Known signed or unsigned primitive range excluding an observed value.
+message IntegerWidthRange {
+  // Primitive definition establishing the range.
+  TypeRef type = 1;
+  // Declared storage width in bits.
+  uint64 bits = 2;
+}
+// Boolean semantic range excluding an observed value.
+message IntegerBooleanRange {
+  // Primitive definition establishing the range.
+  TypeRef type = 1;
+}
+// Typed proof that an observed integer is outside a declared primitive range.
+message IntegerRangeViolation {
+  // Exact excluding range.
+  oneof range {
+    // Signed two's-complement range.
+    IntegerWidthRange signed = 1;
+    // Unsigned integer range.
+    IntegerWidthRange unsigned = 2;
+    // Boolean zero-or-one range.
+    IntegerBooleanRange boolean = 3;
+  }
+}
+// Integer range check with its exact value and consulted definitions.
+message IntegerTypeCheck {
+  // Exact observed mathematical integer.
+  IntegerValue value = 1;
+  // Declared type before transparent definition traversal.
+  TypeRef declared_type = 2;
+  // Proven exclusion, absent when no contradiction is established.
+  IntegerRangeViolation violation = 3;
+  // Consulted identities in canonical order.
+  repeated TypeRef definitions = 4;
+}

@@ -1,0 +1,26 @@
+[package]
+name = "precision-contract-projection"
+description = "The descriptor model of the API contract, its guardrail checks and its projections: JSON Schema, command line model and compatibility diff"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+bon.workspace = true
+buffa.workspace = true
+buffa-descriptor = { workspace = true, features = ["json", "reflect"] }
+petgraph.workspace = true
+protox.workspace = true
+semver.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+jsonschema.workspace = true
+precision-fixtures.workspace = true
+proptest.workspace = true

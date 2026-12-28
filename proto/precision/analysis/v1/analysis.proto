@@ -1,0 +1,1418 @@
+syntax = "proto3";
+
+// Loading an input and reading what the loader and the decoders make of it.
+//
+// The messages describe the loaded image, its linear disassembly and the comparison of two decoders. Addresses and
+// other 64-bit values are written as decimal strings in JSON; the command line shows them in hexadecimal.
+package precision.analysis.v1;
+
+import "buf/validate/validate.proto";
+import "precision/analysis/v1/disassembly.proto";
+import "precision/analysis/v1/static_report.proto";
+import "precision/pagination/v1/pagination.proto";
+import "precision/registry/v1/registry.proto";
+
+// The machine an image runs on.
+enum Machine {
+  // Not declared.
+  MACHINE_UNSPECIFIED = 0;
+  // 32-bit x86.
+  MACHINE_I386 = 1;
+  // Another family; the number is in the other machine field.
+  MACHINE_OTHER = 2;
+}
+
+// Loads an input into the project.
+message LoadInputRequest {
+  // Path of the file to load, on the machine of the daemon.
+  string path = 1 [(buf.validate.field).string = {min_len: 1, max_len: 4096}];
+}
+
+// What loading an input gave.
+message LoadInputResponse {
+  // Identity of the input: the SHA-256 of its content in lowercase hexadecimal.
+  string input = 1 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT];
+  // The machine the image runs on.
+  Machine machine = 2;
+  // The machine number, when the machine is another family.
+  optional uint32 other_machine = 3;
+  // The address the image prefers to be loaded at.
+  uint64 image_base = 4;
+  // The virtual address where execution starts, absent for an image without an entry point.
+  optional uint64 entry_point = 5;
+  // Number of sections.
+  uint32 section_count = 6;
+  // Number of modules the image imports from.
+  uint32 imported_module_count = 7;
+  // Number of relocations.
+  uint64 relocation_count = 8;
+}
+
+// Names an input.
+message InputRequest {
+  // Identity of the input: the SHA-256 of its content in lowercase hexadecimal.
+  string input = 1 [(buf.validate.field).string = {len: 64, pattern: "^[0-9a-f]{64}$"}];
+}
+
+// A section of the image.
+message Section {
+  // Name of the section.
+  string name = 1 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_PROGRAM];
+  // Virtual address of the first byte.
+  uint64 start_address = 2;
+  // Length in memory, in bytes.
+  uint64 runtime_length = 3;
+  // Offset of the first byte in the file, absent for a section with no data in the file.
+  optional uint64 file_offset = 4;
+  // Length in the file, in bytes.
+  optional uint64 file_length = 5;
+  // Whether the section can be read.
+  bool readable = 6;
+  // Whether the section can be written.
+  bool writable = 7;
+  // Whether the section can be executed.
+  bool executable = 8;
+}
+
+// The sections of an image.
+message ListSectionsResponse {
+  // The sections, in the order of the section table.
+  repeated Section sections = 1;
+}
+
+// A symbol an image imports.
+message ImportedSymbol {
+  // How the exporting module names the symbol.
+  oneof kind {
+    // The name of the symbol.
+    string name = 1 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_PROGRAM];
+    // The ordinal of the symbol.
+    uint32 ordinal = 2;
+  }
+  // The position hint of the name in the export table, for a symbol imported by name.
+  optional uint32 hint = 3;
+  // Virtual address of the slot the loader fills with the address of the symbol.
+  uint64 slot = 4;
+}
+
+// A module an image imports symbols from.
+message ImportedModule {
+  // Name of the module.
+  string name = 1 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_PROGRAM];
+  // The symbols imported from it.
+  repeated ImportedSymbol symbols = 2;
+  // Parsed descriptor address; absent when the provider supplies no extent.
+  optional uint64 descriptor_address = 3;
+  // Parsed descriptor byte count; present with descriptor_address.
+  optional uint64 descriptor_length = 4;
+}
+
+// The imports of an image.
+message ListImportsResponse {
+  // The modules, in the order of the import table.
+  repeated ImportedModule modules = 1;
+}
+
+// A symbol an image exports.
+message ExportedSymbol {
+  // The ordinal of the symbol.
+  uint32 ordinal = 1;
+  // The name of the symbol, absent for a symbol exported by ordinal only.
+  optional string name = 2 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_PROGRAM];
+  // What the export stands for.
+  oneof target {
+    // Virtual address of the symbol.
+    uint64 address = 3;
+    // Name of the symbol in another module, for a forwarded export.
+    string forwarder = 4 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_PROGRAM];
+  }
+}
+
+// The export table of an image.
+message ExportTable {
+  // Name the image gives itself.
+  string module_name = 1 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_PROGRAM];
+  // The ordinal of the first entry.
+  uint32 ordinal_base = 2;
+  // The symbols, in the order of the table.
+  repeated ExportedSymbol symbols = 3;
+}
+
+// The exports of an image.
+message ListExportsResponse {
+  // The export table, absent for an image that exports nothing.
+  optional ExportTable table = 1;
+}
+
+// How a relocation adjusts the address it covers.
+enum RelocationKind {
+  // Not declared.
+  RELOCATION_KIND_UNSPECIFIED = 0;
+  // The high 16 bits of the address.
+  RELOCATION_KIND_HIGH = 1;
+  // The low 16 bits of the address.
+  RELOCATION_KIND_LOW = 2;
+  // All 32 bits of the address.
+  RELOCATION_KIND_HIGH_LOW = 3;
+  // All 64 bits of the address.
+  RELOCATION_KIND_DIR64 = 4;
+  // Another kind; the number is in the other kind field.
+  RELOCATION_KIND_OTHER = 5;
+}
+
+// A place the loader adjusts when the image is not loaded at its base.
+message Relocation {
+  // Virtual address of the place.
+  uint64 address = 1;
+  // How the place is adjusted.
+  RelocationKind kind = 2;
+  // The number of the kind, when the kind is another.
+  optional uint32 other_kind = 3;
+}
+
+// The relocations of an image.
+message ListRelocationsResponse {
+  // The relocations, in the order of the relocation table.
+  repeated Relocation relocations = 1;
+}
+
+// The thread-local storage of an image.
+message TlsDirectory {
+  // Virtual address of the first byte of the initial data.
+  uint64 raw_data_start = 1;
+  // Virtual address after the last byte of the initial data.
+  uint64 raw_data_end = 2;
+  // Virtual address of the index of the storage.
+  uint64 index_address = 3;
+  // Number of zero bytes that follow the initial data.
+  uint32 zero_fill_size = 4;
+  // Characteristics of the directory.
+  uint32 characteristics = 5;
+  // Virtual addresses of the callbacks, in the order they run.
+  repeated uint64 callbacks = 6;
+}
+
+// The thread-local storage and callbacks of an image.
+message GetTlsDirectoryResponse {
+  // The directory, absent for an image with no thread-local storage.
+  optional TlsDirectory directory = 1;
+}
+
+// A field of the load configuration with its value.
+message LoadConfigurationValue {
+  // Name of the field.
+  string field = 1 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT];
+  // Value of the field.
+  uint32 value = 2;
+}
+
+// The table of safe exception handlers.
+message SafeSehTable {
+  // Virtual address of the table.
+  uint64 address = 1;
+  // Relative virtual addresses of the handlers, in the order of the table.
+  repeated uint32 handlers = 2;
+}
+
+// The load configuration of an image.
+message LoadConfiguration {
+  // The size the directory declares for itself, in bytes.
+  uint32 declared_size = 1;
+  // The fields the directory holds, in directory order; the fields beyond its declared size are absent.
+  repeated LoadConfigurationValue values = 2;
+  // The table of safe exception handlers, absent when the image declares none.
+  optional SafeSehTable safe_seh_table = 3;
+}
+
+// The load configuration of an image.
+message GetLoadConfigurationResponse {
+  // The load configuration, absent for an image without one.
+  optional LoadConfiguration configuration = 1;
+}
+
+// Names the code of an input.
+message SectionRequest {
+  // Identity of the input: the SHA-256 of its content in lowercase hexadecimal.
+  string input = 1 [(buf.validate.field).string = {len: 64, pattern: "^[0-9a-f]{64}$"}];
+  // Name of the section.
+  string section = 2 [(buf.validate.field).string = {min_len: 1, max_len: 64}];
+}
+
+// The names the indexes of the semantic tokens stand for.
+message TokenLegend {
+  // Names of the token types, indexed by the type of a token.
+  repeated string token_types = 1 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT];
+  // Names of the token modifiers, indexed by bit.
+  repeated string token_modifiers = 2 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT];
+}
+
+// Reads the linear disassembly of a section, one page of instructions at a time.
+message DisassembleLinearRequest {
+  // Identity of the input: the SHA-256 of its content in lowercase hexadecimal.
+  string input = 1 [(buf.validate.field).string = {len: 64, pattern: "^[0-9a-f]{64}$"}];
+  // Name of the section.
+  string section = 2 [(buf.validate.field).string = {min_len: 1, max_len: 64}];
+  // Instructions of one page; zero selects the default, and a larger size is coerced down to the maximum.
+  int32 page_size = 3 [(buf.validate.field).int32.gte = 0];
+  // Opaque token of the previous page; empty reads the first page.
+  string page_token = 4 [(buf.validate.field).string.max_len = 4096];
+  // Client byte budget of one page; the server coerces it down to its own api-response-size.
+  // Through MCP it bounds the text content, the marks of its texts included, and the structured content repeats it.
+  optional uint64 max_page_bytes = 5;
+}
+
+// One page of the linear disassembly of a section, in address order.
+message DisassembleLinearResponse {
+  // The fields of an answer that held the whole section, never reused.
+  reserved 3, 4, 5;
+  reserved "line_count", "tokens";
+
+  // Virtual address of the first byte of the section's code.
+  uint64 start_address = 1;
+  // Number of bytes of code the section holds, which all pages cover.
+  uint64 byte_count = 2;
+  // The names the token type indexes of the instructions stand for.
+  TokenLegend legend = 6;
+  // The instructions of this page; a byte that starts none is a line of its own.
+  repeated InstructionLine lines = 7;
+  // Instructions of this page whose own encoding cannot fit the response bound.
+  repeated precision.pagination.v1.PageRefusal refusals = 8;
+  // Token of the next page; empty at the end of the section.
+  string next_page_token = 9 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT];
+}
+
+// Why a decoder read no instruction.
+enum DecodeFailure {
+  // Not declared.
+  DECODE_FAILURE_UNSPECIFIED = 0;
+  // No byte was given.
+  DECODE_FAILURE_NO_BYTES = 1;
+  // The bytes end inside an instruction.
+  DECODE_FAILURE_TRUNCATED = 2;
+  // The bytes encode no instruction.
+  DECODE_FAILURE_INVALID = 3;
+  // The bytes decode, but the decoder's encoded-field coverage of them is inconsistent.
+  DECODE_FAILURE_ENCODING = 4;
+}
+
+// What a decoder read at an address.
+message DecoderVerdict {
+  // The instruction, or why there is none.
+  oneof outcome {
+    // The decoder read an instruction.
+    DecodedInstruction decoded = 1;
+    // The decoder read none.
+    DecodeFailure failure = 2;
+  }
+}
+
+// An instruction as far as the comparison looks at it.
+message DecodedInstruction {
+  // Length in bytes.
+  uint32 length = 1;
+  // Mnemonic in the spelling of the decoder.
+  string mnemonic = 2 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT];
+}
+
+// Why two decoders differ at an address, as a rule of the Intel manual explains it.
+enum ExplanationClass {
+  // No rule explains the difference.
+  EXPLANATION_CLASS_UNSPECIFIED = 0;
+  // The two mnemonics name one condition under the synonyms the manual lists.
+  EXPLANATION_CLASS_CONDITION_CODE_SYNONYM = 1;
+  // One decoder writes the operand size into the mnemonic and the other does not.
+  EXPLANATION_CLASS_OPERAND_SIZE_FORM = 2;
+  // One decoder gives the fixed interrupts their own mnemonic.
+  EXPLANATION_CLASS_INTERRUPT_FORM = 3;
+  // One decoder names the reserved hint NOPs apart.
+  EXPLANATION_CLASS_RESERVED_HINT_NOP = 4;
+  // One decoder writes the far forms of call and jump apart.
+  EXPLANATION_CLASS_FAR_BRANCH_FORM = 5;
+  // The manual defines the encoding in 32-bit mode and one decoder gives no instruction for it.
+  EXPLANATION_CLASS_REFUSED_DEFINED_ENCODING = 6;
+  // The manual defines no instruction for the encoding and one decoder gives one.
+  EXPLANATION_CLASS_ACCEPTED_UNDEFINED_ENCODING = 7;
+}
+
+// A position at which the two decoders differ on the length or the mnemonic of the instruction.
+message Disagreement {
+  // Virtual address of the first byte.
+  uint64 address = 1;
+  // The bytes of the longest instruction either decoder read.
+  bytes instruction_bytes = 2 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_PROGRAM];
+  // What the primary decoder read.
+  DecoderVerdict primary = 3;
+  // What the secondary decoder read.
+  DecoderVerdict secondary = 4;
+  // The class of the explanation; unspecified when no rule explains the difference.
+  ExplanationClass explanation = 5;
+}
+
+// How many disagreements a class of explanation covers.
+message ExplanationCount {
+  // The class.
+  ExplanationClass explanation = 1;
+  // The number of disagreements.
+  uint64 count = 2;
+}
+
+// The comparison of two decoders over a section.
+message CompareDecodersResponse {
+  // Name of the primary decoder, which sweeps the section.
+  string primary_decoder = 1 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT];
+  // Name of the secondary decoder, which reads at each instruction start of the primary.
+  string secondary_decoder = 2 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT];
+  // Number of positions compared.
+  uint64 positions = 3;
+  // Every disagreement, in address order.
+  repeated Disagreement disagreements = 4;
+  // The number of disagreements of each class of explanation, the unexplained ones included.
+  repeated ExplanationCount counts = 5;
+}
+
+// Recursive analysis from image and caller entries.
+message AnalyzeStaticRequest {
+  // SHA-256 input identity.
+  string input = 1 [(buf.validate.field).string = {len: 64, pattern: "^[0-9a-f]{64}$"}];
+  // Additional entries; image seeds remain enabled.
+  repeated uint64 entry_points = 2 [(buf.validate.field).repeated.max_items = 4096];
+  // Minimum characters in referenced strings; absent selects the analyzer default.
+  optional uint32 minimum_string_characters = 3 [(buf.validate.field).uint32.gte = 1];
+  // Which part of the report the response holds.
+  AnalyzeStaticView view = 4 [(buf.validate.field).enum.defined_only = true];
+}
+
+// Which part of a static report a response holds.
+enum AnalyzeStaticView {
+  // The complete report, as ANALYZE_STATIC_VIEW_FULL.
+  ANALYZE_STATIC_VIEW_UNSPECIFIED = 0;
+  // The complete report.
+  ANALYZE_STATIC_VIEW_FULL = 1;
+  // The producer identity and the summary, with no list of the report.
+  ANALYZE_STATIC_VIEW_SUMMARY = 2;
+}
+
+// Origin supporting a candidate entry point.
+enum StaticSeedOrigin {
+  // unspecified.
+  STATIC_SEED_ORIGIN_UNSPECIFIED = 0;
+  // entry point.
+  STATIC_SEED_ORIGIN_ENTRY_POINT = 1;
+  // export.
+  STATIC_SEED_ORIGIN_EXPORT = 2;
+  // tls callback.
+  STATIC_SEED_ORIGIN_TLS_CALLBACK = 3;
+  // safe seh.
+  STATIC_SEED_ORIGIN_SAFE_SEH = 4;
+  // user.
+  STATIC_SEED_ORIGIN_USER = 5;
+  // direct call.
+  STATIC_SEED_ORIGIN_DIRECT_CALL = 6;
+  // Method pointer in an evidence-supported virtual table candidate.
+  STATIC_SEED_ORIGIN_VIRTUAL_TABLE = 7;
+  // Cleanup or catch funclet encoded in compiler metadata.
+  STATIC_SEED_ORIGIN_CXX_EXCEPTION = 8;
+  // Complete frame-setup pattern; neither a proven boundary nor a convention.
+  STATIC_SEED_ORIGIN_PROLOGUE_PATTERN = 9;
+  // Complete near jump through a declared import slot; entry remains a hypothesis.
+  STATIC_SEED_ORIGIN_IMPORT_THUNK = 10;
+  // Executable pointer in a CRT initializer table; entry remains a hypothesis.
+  STATIC_SEED_ORIGIN_INITIALIZER_TABLE = 11;
+  // Executable handler value in a typed frame-registration hypothesis.
+  STATIC_SEED_ORIGIN_SEH_REGISTRATION = 12;
+  // Filter or handler pointer in an observed compiler scope record.
+  STATIC_SEED_ORIGIN_SEH_SCOPE = 13;
+  // Caller of a complete canonical SEH4 registration helper.
+  STATIC_SEED_ORIGIN_SEH_HELPER = 14;
+  // Executable address held in a data section, where a function can start and a routine stands.
+  STATIC_SEED_ORIGIN_STORED_ADDRESS = 15;
+  // Executable address an instruction copies, where a function can start and a routine stands.
+  STATIC_SEED_ORIGIN_OPERAND_ADDRESS = 16;
+  // Whole routine between recovered ones, which nothing recovered leads to.
+  STATIC_SEED_ORIGIN_UNREACHED_CODE = 17;
+  // Destination of a near jump that lies outside the function of the jump, as a tail call does.
+  STATIC_SEED_ORIGIN_JUMP_TARGET = 18;
+}
+
+// Architectural transfer represented by an edge.
+enum FlowEdgeKind {
+  // unspecified.
+  FLOW_EDGE_KIND_UNSPECIFIED = 0;
+  // fallthrough.
+  FLOW_EDGE_KIND_FALLTHROUGH = 1;
+  // branch.
+  FLOW_EDGE_KIND_BRANCH = 2;
+  // call.
+  FLOW_EDGE_KIND_CALL = 3;
+  // tail call.
+  FLOW_EDGE_KIND_TAIL_CALL = 4;
+  // indirect call.
+  FLOW_EDGE_KIND_INDIRECT_CALL = 5;
+  // indirect jump.
+  FLOW_EDGE_KIND_INDIRECT_JUMP = 6;
+  // return.
+  FLOW_EDGE_KIND_RETURN = 7;
+  // interrupt.
+  FLOW_EDGE_KIND_INTERRUPT = 8;
+  // exception.
+  FLOW_EDGE_KIND_EXCEPTION = 9;
+  // far transfer.
+  FLOW_EDGE_KIND_FAR_TRANSFER = 10;
+  // unknown.
+  FLOW_EDGE_KIND_UNKNOWN = 11;
+  // Candidate destination from a guarded indexed table.
+  FLOW_EDGE_KIND_SWITCH_CASE = 12;
+}
+
+// Reason analysis remains incomplete at an address.
+enum AnalysisDiagnosticCode {
+  // unspecified.
+  ANALYSIS_DIAGNOSTIC_CODE_UNSPECIFIED = 0;
+  // unmapped.
+  ANALYSIS_DIAGNOSTIC_CODE_UNMAPPED = 1;
+  // decode.
+  ANALYSIS_DIAGNOSTIC_CODE_DECODE = 2;
+  // missing semantics.
+  ANALYSIS_DIAGNOSTIC_CODE_MISSING_SEMANTICS = 3;
+  // invalid length.
+  ANALYSIS_DIAGNOSTIC_CODE_INVALID_LENGTH = 4;
+  // address overflow.
+  ANALYSIS_DIAGNOSTIC_CODE_ADDRESS_OVERFLOW = 5;
+  // overlap.
+  ANALYSIS_DIAGNOSTIC_CODE_OVERLAP = 6;
+  // Reachable section lacks an executable flag.
+  ANALYSIS_DIAGNOSTIC_CODE_NON_EXECUTABLE = 7;
+  // The search for functions that nothing calls stopped at its limit; the report lacks those it would have found.
+  ANALYSIS_DIAGNOSTIC_CODE_ROUTINE_SEARCH_STOPPED = 8;
+}
+
+// Image metadata or an instruction supporting an entry point.
+message StaticSeedEvidence {
+  // Kind of seed evidence.
+  StaticSeedOrigin origin = 1;
+  // Source address supporting the entry evidence, when present.
+  optional uint64 source = 2;
+}
+
+// Terminal evidence after following unconditional near jumps.
+enum TransferDestinationKind {
+  // Not declared.
+  TRANSFER_DESTINATION_KIND_UNSPECIFIED = 0;
+  // Decoded instruction other than an unconditional jump.
+  TRANSFER_DESTINATION_KIND_CODE = 1;
+  // Loader-declared import address slot; runtime contents remain unknown.
+  TRANSFER_DESTINATION_KIND_IMPORT_SLOT = 2;
+  // Unresolved indirect transfer instruction.
+  TRANSFER_DESTINATION_KIND_INDIRECT = 3;
+  // Target without a successfully decoded instruction.
+  TRANSFER_DESTINATION_KIND_UNDECODED = 4;
+  // Decoded instruction without control-flow semantics.
+  TRANSFER_DESTINATION_KIND_UNKNOWN_SEMANTICS = 5;
+  // First repeated jump instruction.
+  TRANSFER_DESTINATION_KIND_CYCLE = 6;
+}
+
+// Static transfer hypothesis without inferred pointer contents or runtime state.
+message TransferResolution {
+  // Unconditional jump instructions in traversal order, each included once.
+  repeated uint64 jump_addresses = 1;
+  // Kind of terminal evidence.
+  TransferDestinationKind kind = 2;
+  // Terminal code, import slot or instruction address, according to kind.
+  uint64 address = 3;
+}
+
+// Instruction transfer with an optional unresolved pointer slot.
+message FlowEdge {
+  // Source instruction address.
+  uint64 source = 1;
+  // Encoded destination, continuation or indexed-table candidate according to kind.
+  optional uint64 target = 2;
+  // Absolute pointer slot, not a resolved destination.
+  optional uint64 pointer_slot = 3;
+  // Architectural kind.
+  FlowEdgeKind kind = 4;
+  // Call or unconditional near-jump resolution, independent of the encoded target.
+  optional TransferResolution resolution = 5;
+}
+
+// Contiguous instructions ending at a transfer or another block.
+message StaticBasicBlock {
+  // First instruction address.
+  uint64 start = 1;
+  // Address after the final instruction.
+  uint64 end_exclusive = 2;
+  // Transfers from the final instruction.
+  repeated FlowEdge successors = 3;
+}
+
+// Function hypothesis with potentially shared body blocks.
+message StaticFunctionCandidate {
+  // Candidate entry address.
+  uint64 entry = 1;
+  // Every seed supporting this entry.
+  repeated StaticSeedEvidence evidence = 2;
+  // Body blocks ordered by address.
+  repeated StaticBasicBlock blocks = 3;
+  // Entry-jump thunk hypothesis; a leading jump does not prove a separate body.
+  optional TransferResolution thunk = 4;
+}
+
+// Incomplete or conflicting instruction evidence.
+message StaticAnalysisDiagnostic {
+  // Address with incomplete or conflicting evidence.
+  uint64 address = 1;
+  // Typed reason.
+  AnalysisDiagnosticCode code = 2;
+  // Exact decoder refusal when the diagnostic concerns decoding.
+  optional DecodeFailure decode_failure = 3;
+}
+
+// Per-candidate call association without rewriting encoded or resolved evidence.
+message StaticCallGraphEdge {
+  // Candidate whose body supplies the call transfer.
+  uint64 caller = 1;
+  // Exact candidate entry matching the encoded destination, when present.
+  optional uint64 callee = 2;
+  // Original call kind, encoded target, pointer slot and independent resolution.
+  FlowEdge transfer = 3 [(buf.validate.field).required = true];
+}
+
+// Directed multigraph of function hypotheses, including isolated and shared callers.
+message StaticCallGraph {
+  // Every candidate entry, including isolated functions, in address order.
+  repeated uint64 functions = 1;
+  // Call associations; absent callees retain unresolved or external transfer evidence.
+  repeated StaticCallGraphEdge edges = 2;
+}
+
+// Analysis candidates with their producer identity and unresolved evidence.
+message AnalyzeStaticResponse {
+  // Function hypotheses, not accepted project claims.
+  repeated StaticFunctionCandidate functions = 1;
+  // Nontrivial instruction transfers.
+  repeated FlowEdge references = 2;
+  // Incomplete and conflicting evidence.
+  repeated StaticAnalysisDiagnostic diagnostics = 3;
+  // Producer identity.
+  string producer = 4 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT];
+  // Analyzer implementation version.
+  string producer_version = 5 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT];
+  // SHA-256 input identity.
+  string input = 6 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT];
+  // Decoder supplying typed semantics.
+  string decoder = 7 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT];
+  // Mapped address evidence; immediate candidates remain unproven pointers.
+  repeated StaticDataReference data_references = 8;
+  // Terminated strings reached by decoded address evidence.
+  repeated StaticStringCandidate strings = 9;
+  // File-backed indexed-table hypotheses under an observed unsigned guard.
+  repeated StaticJumpTable jump_tables = 10;
+  // MSVC RTTI hierarchy hypotheses.
+  repeated StaticRttiClass classes = 11;
+  // Virtual method pointer hypotheses with optional RTTI or object-store evidence.
+  repeated StaticVirtualTable virtual_tables = 12;
+  // Refusals of recognized metadata candidates.
+  repeated StaticMsvcDiagnostic metadata_diagnostics = 13;
+  // Bounded compiler exception descriptors and registration evidence.
+  repeated StaticExceptionFunction exception_functions = 14;
+  // Original candidate call topology; absent if the original report did not retain it.
+  optional StaticCallGraph call_graph = 15;
+  // Frame-owned SEH4 scope hypotheses and supporting code observations.
+  repeated StaticSeh4Function seh_functions = 16;
+  // Separate per-frame structured scope refusals.
+  repeated StaticSehDiagnostic seh_diagnostics = 17;
+  // Typed frames, including registrations without corroborated scope recovery.
+  repeated StaticSeh4Registration seh_registrations = 18;
+  // Present in the summary view only.
+  optional StaticAnalysisSummary summary = 19;
+  // Referenced addresses whose bytes read as terminated characters that nothing shows to be a text.
+  // Most hold numbers; a text in a mixed or unusual writing can be among them.
+  uint64 refused_string_count = 20;
+}
+
+// Typed frame registration; handler and table identity remain hypotheses.
+message StaticSeh4Registration {
+  // Frame entry supplying the complete setup pattern.
+  uint64 entry = 1;
+  // Unencoded scope-table value pushed by the frame.
+  uint64 descriptor = 2;
+  // Handler value pushed after the scope table.
+  uint64 handler = 3;
+  // Inline FS:0 store or direct call establishing the helper-generated frame.
+  uint64 instruction = 4;
+  // State slot displacement relative to EBP.
+  sint32 try_level_displacement = 5;
+  // Complete helper provenance; absent for an inline frame registration.
+  optional StaticSeh4RegistrationHelper helper = 6;
+}
+
+// Complete canonical helper setup supporting a caller-owned frame hypothesis.
+message StaticSeh4RegistrationHelper {
+  // Original direct-call destination.
+  uint64 entry = 1;
+  // Actual helper instruction storing the frame record into FS:0.
+  uint64 registration_instruction = 2;
+  // Caller-supplied unsigned stack allocation, without runtime allocation.
+  uint32 stack_allocation_bytes = 3;
+  // Absolute cookie operand; its contents remain unread.
+  uint64 security_cookie = 4;
+  // Helper also stores the GS cookie in the frame.
+  bool stores_gs_cookie = 5;
+}
+
+// Exact signed cookie displacements in the scope header.
+message StaticSeh4CookieOffsets {
+  // GS cookie displacement.
+  sint32 gs_cookie = 1;
+  // GS XOR displacement.
+  sint32 gs_cookie_xor = 2;
+  // EH cookie displacement.
+  sint32 eh_cookie = 3;
+  // EH XOR displacement.
+  sint32 eh_cookie_xor = 4;
+}
+
+// Indexed scope record without an implied total record count.
+message StaticSehScopeRecord {
+  // Encoded index of this record.
+  uint32 index = 1;
+  // Enclosing index or terminal sentinel.
+  sint32 enclosing_level = 2;
+  // Filter pointer; absent for a null field.
+  optional uint64 filter = 3;
+  // Handler or finally pointer; absent for a null field.
+  optional uint64 handler = 4;
+}
+
+// Scope header and indexed ancestry reached from observed states.
+message StaticSeh4ScopeTable {
+  // Unencoded compiler descriptor address.
+  uint64 descriptor = 1;
+  // Original signed cookie offsets.
+  StaticSeh4CookieOffsets cookies = 2 [(buf.validate.field).required = true];
+  // Deduplicated requested states in index order.
+  repeated uint32 observed_states = 3;
+  // Traversed indexed records; higher states remain unknown.
+  repeated StaticSehScopeRecord records = 4;
+}
+
+// State assignment observed in the frame's decoded local body.
+message StaticSehStateWrite {
+  // Original instruction address.
+  uint64 instruction = 1;
+  // Exact signed state, including terminal transitions.
+  sint32 state = 2;
+}
+
+// Original handler call resolving to a declared common-runtime import.
+message StaticSehHandlerCall {
+  // Encoded call instruction.
+  uint64 instruction = 1;
+  // Declared import slot reached by the original resolution.
+  uint64 import_slot = 2;
+}
+
+// Frame-owned SEH4 scope hypothesis with its supporting observations.
+message StaticSeh4Function {
+  // Typed frame registration.
+  StaticSeh4Registration registration = 1 [(buf.validate.field).required = true];
+  // Scope header and observed ancestry.
+  StaticSeh4ScopeTable table = 2 [(buf.validate.field).required = true];
+  // Exact frame-local state writes.
+  repeated StaticSehStateWrite state_writes = 3;
+  // Actual calls supporting the handler format hypothesis.
+  repeated StaticSehHandlerCall handler_calls = 4;
+}
+
+// Indexed scope address exceeding the address space.
+message StaticSehRecordAddressOverflow {
+  // Unencoded scope-table address.
+  uint64 descriptor = 1;
+  // Requested record index.
+  uint32 index = 2;
+}
+
+// Negative enclosing level differing from the terminal sentinel.
+message StaticSehInvalidEnclosingLevel {
+  // Unencoded scope-table address.
+  uint64 descriptor = 1;
+  // Current record index.
+  uint32 index = 2;
+  // Exact encoded signed level.
+  sint32 level = 3;
+}
+
+// Enclosing level failing to decrease the current state.
+message StaticSehEnclosingOrder {
+  // Unencoded scope-table address.
+  uint64 descriptor = 1;
+  // Current record index.
+  uint32 index = 2;
+  // Encoded parent index.
+  uint32 enclosing = 3;
+}
+
+// Frame-local state differing from supported indices and the terminal sentinel.
+message StaticSehInvalidTryLevel {
+  // Original state-writing instruction.
+  uint64 instruction = 1;
+  // Exact encoded signed state.
+  sint32 level = 2;
+}
+
+// Exact scope refusal; the underlying mapping cause remains structured.
+message StaticSehFailure {
+  // Typed structural cause.
+  oneof cause {
+    // Unsupported image machine.
+    uint32 unsupported_machine = 1;
+    // Indexed record address overflow.
+    StaticSehRecordAddressOverflow record_address_overflow = 2;
+    // Invalid negative enclosing level.
+    StaticSehInvalidEnclosingLevel invalid_enclosing_level = 3;
+    // Nondecreasing enclosing index.
+    StaticSehEnclosingOrder enclosing_order = 4;
+    // Original safe image-reader cause.
+    StaticMsvcDiagnostic mapping = 5;
+    // Invalid signed frame-local state.
+    StaticSehInvalidTryLevel invalid_try_level = 6;
+  }
+}
+
+// Per-frame structural refusal retaining the decoded observations.
+message StaticSehDiagnostic {
+  // Registration whose scope recovery was refused.
+  StaticSeh4Registration registration = 1 [(buf.validate.field).required = true];
+  // Exact signed state writes.
+  repeated StaticSehStateWrite state_writes = 2;
+  // Handler calls supporting the format hypothesis.
+  repeated StaticSehHandlerCall handler_calls = 3;
+  // Exact structural cause.
+  StaticSehFailure failure = 4 [(buf.validate.field).required = true];
+}
+
+// General-purpose register in the Win32 x86 execution model.
+enum StaticX86Register32 {
+  // Not declared.
+  STATIC_X86_REGISTER32_UNSPECIFIED = 0;
+  // Accumulator.
+  STATIC_X86_REGISTER32_EAX = 1;
+  // Count register.
+  STATIC_X86_REGISTER32_ECX = 2;
+  // Data register.
+  STATIC_X86_REGISTER32_EDX = 3;
+  // Base register.
+  STATIC_X86_REGISTER32_EBX = 4;
+  // Stack pointer.
+  STATIC_X86_REGISTER32_ESP = 5;
+  // Frame pointer.
+  STATIC_X86_REGISTER32_EBP = 6;
+  // Source index.
+  STATIC_X86_REGISTER32_ESI = 7;
+  // Destination index.
+  STATIC_X86_REGISTER32_EDI = 8;
+}
+
+// One table slot, preserving the index of duplicate destinations.
+message StaticJumpTableEntry {
+  // Unsigned dispatch index.
+  uint32 index = 1;
+  // File-image slot containing the destination.
+  uint64 slot = 2;
+  // Encoded destination, not runtime pointer contents.
+  uint64 target = 3;
+}
+
+// Indexed-jump hypothesis under an unsigned bound of the index, not a runtime closed set.
+message StaticJumpTable {
+  // Indirect jump instruction.
+  uint64 dispatch = 1;
+  // Comparison instruction establishing the index bound; absent under a mask.
+  optional uint64 comparison = 2;
+  // Unsigned branch excluding out-of-range indices; absent under a mask.
+  optional uint64 guard = 3;
+  // Destination for out-of-range indices; absent under a mask.
+  optional uint64 default_target = 4;
+  // Register holding the index at its bound.
+  StaticX86Register32 index_register = 5;
+  // File-backed slots ordered by index, including duplicate destinations.
+  repeated StaticJumpTableEntry entries = 6;
+  // Instruction that keeps the low bits of the index, so that no index is out of range; absent under a guard.
+  optional uint64 mask = 7;
+  // Table of bytes that turns the index into a position of the address table; absent for a direct index.
+  optional uint64 index_table = 8;
+}
+
+// Origin of an encoded address candidate.
+enum StaticAddressEvidence {
+  // Not declared.
+  STATIC_ADDRESS_EVIDENCE_UNSPECIFIED = 0;
+  // An absolute memory operand.
+  STATIC_ADDRESS_EVIDENCE_MEMORY = 1;
+  // An immediate with no proven pointer semantics.
+  STATIC_ADDRESS_EVIDENCE_IMMEDIATE_CANDIDATE = 2;
+}
+
+// Encoding used for a terminated string candidate.
+enum StaticStringEncoding {
+  // Not declared.
+  STATIC_STRING_ENCODING_UNSPECIFIED = 0;
+  // Printable seven-bit bytes.
+  STATIC_STRING_ENCODING_ASCII = 1;
+  // Little-endian UTF-16.
+  STATIC_STRING_ENCODING_UTF16_LE = 2;
+}
+
+// Encoded address evidence reaching mapped bytes.
+message StaticDataReference {
+  // Source instruction.
+  uint64 source = 1;
+  // Mapped target address.
+  uint64 target = 2;
+  // Evidence supplied by the decoder.
+  StaticAddressEvidence evidence = 3;
+}
+
+// A terminated string reached by decoded address evidence.
+message StaticStringCandidate {
+  // Address of the referenced text.
+  uint64 address = 1;
+  // Encoding used to interpret it.
+  StaticStringEncoding encoding = 2;
+  // Decoded text without the terminator.
+  string text = 3 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_PROGRAM];
+  // Instructions carrying its address.
+  repeated StaticDataReference references = 4;
+}
+
+// Operations on the inputs of the project.
+service AnalysisService {
+  // Recovers candidate functions and their graphs and call references.
+  rpc AnalyzeStatic(AnalyzeStaticRequest) returns (AnalyzeStaticResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (precision.registry.v1.operation) = {
+      effect: EFFECT_CLASS_READ
+      cli_name: "analyze-static"
+      mcp: MCP_EXPOSURE_TOOL
+      long_running: true
+    };
+  }
+
+  // Loads an input into the project.
+  rpc LoadInput(LoadInputRequest) returns (LoadInputResponse) {
+    option idempotency_level = IDEMPOTENT;
+    option (precision.registry.v1.operation) = {
+      effect: EFFECT_CLASS_WRITE
+      cli_name: "load"
+      mcp: MCP_EXPOSURE_TOOL
+      long_running: true
+    };
+  }
+
+  // Lists the sections of an image.
+  rpc ListSections(InputRequest) returns (ListSectionsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (precision.registry.v1.operation) = {
+      effect: EFFECT_CLASS_READ
+      cli_name: "sections"
+      mcp: MCP_EXPOSURE_TOOL
+    };
+  }
+
+  // Lists the imports of an image.
+  rpc ListImports(InputRequest) returns (ListImportsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (precision.registry.v1.operation) = {
+      effect: EFFECT_CLASS_READ
+      cli_name: "imports"
+      mcp: MCP_EXPOSURE_TOOL
+    };
+  }
+
+  // Lists the exports of an image.
+  rpc ListExports(InputRequest) returns (ListExportsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (precision.registry.v1.operation) = {
+      effect: EFFECT_CLASS_READ
+      cli_name: "exports"
+      mcp: MCP_EXPOSURE_TOOL
+    };
+  }
+
+  // Lists the relocations of an image.
+  rpc ListRelocations(InputRequest) returns (ListRelocationsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (precision.registry.v1.operation) = {
+      effect: EFFECT_CLASS_READ
+      cli_name: "relocations"
+      mcp: MCP_EXPOSURE_TOOL
+    };
+  }
+
+  // Reads the thread-local storage directory of an image with its callbacks.
+  rpc GetTlsDirectory(InputRequest) returns (GetTlsDirectoryResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (precision.registry.v1.operation) = {
+      effect: EFFECT_CLASS_READ
+      cli_name: "tls-callbacks"
+      mcp: MCP_EXPOSURE_TOOL
+    };
+  }
+
+  // Reads the load configuration of an image with its table of safe exception handlers.
+  rpc GetLoadConfiguration(InputRequest) returns (GetLoadConfigurationResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (precision.registry.v1.operation) = {
+      effect: EFFECT_CLASS_READ
+      cli_name: "load-configuration"
+      mcp: MCP_EXPOSURE_TOOL
+    };
+  }
+
+  // Disassembles a section linearly, one page of instructions with their semantic tokens at a time.
+  rpc DisassembleLinear(DisassembleLinearRequest) returns (DisassembleLinearResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (precision.registry.v1.operation) = {
+      effect: EFFECT_CLASS_READ
+      cli_name: "disassemble-linear"
+      mcp: MCP_EXPOSURE_TOOL
+      long_running: true
+    };
+  }
+
+  // Compares two decoders over a section and lists every disagreement with its explanation.
+  rpc CompareDecoders(SectionRequest) returns (CompareDecodersResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (precision.registry.v1.operation) = {
+      effect: EFFECT_CLASS_READ
+      cli_name: "compare-decoders"
+      mcp: MCP_EXPOSURE_TOOL
+      long_running: true
+    };
+  }
+}
+
+// Encoded static and virtual base displacement.
+message StaticMemberDisplacement {
+  // Static member displacement in bytes.
+  sint32 member_offset = 1;
+  // Virtual-base pointer displacement; minus one denotes a static base.
+  sint32 vbtable_pointer_offset = 2;
+  // Virtual-base table entry displacement in bytes.
+  sint32 vbtable_entry_offset = 3;
+}
+
+// One flattened preorder base descriptor, including the complete class.
+message StaticRttiBase {
+  // Base descriptor address.
+  uint64 descriptor = 1;
+  // Type descriptor address.
+  uint64 type_descriptor = 2;
+  // Original decorated type name.
+  string decorated_name = 3 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_PROGRAM];
+  // Nested entries following this entry.
+  uint32 contained_bases = 4;
+  // Encoded displacement evidence.
+  StaticMemberDisplacement displacement = 5;
+  // Unmodified ABI flags.
+  uint32 attributes = 6;
+  // Extended base descriptor's hierarchy address.
+  optional uint64 class_hierarchy = 7;
+}
+
+// RTTI evidence; complete object size and non-base members are not encoded.
+message StaticRttiClass {
+  // Complete class's type descriptor.
+  uint64 type_descriptor = 1;
+  // Original decorated type name.
+  string decorated_name = 2 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_PROGRAM];
+  // Hierarchy descriptor address.
+  uint64 hierarchy = 3;
+  // Unmodified hierarchy flags.
+  uint32 attributes = 4;
+  // Flattened preorder hierarchy, including its complete class.
+  repeated StaticRttiBase bases = 5;
+}
+
+// Candidate virtual method pointer preserving duplicate destinations.
+message StaticVirtualMethod {
+  // Pointer index in the recovered table.
+  uint32 index = 1;
+  // Pointer slot address.
+  uint64 slot = 2;
+  // Encoded executable destination.
+  uint64 target = 3;
+}
+
+// Evidence ending a candidate pointer run.
+message StaticVirtualTableBoundary {
+  // First slot outside the recovered run.
+  uint64 slot = 1;
+  // Stopping evidence; no ABI-encoded length or runtime closed set is claimed.
+  oneof kind {
+    // Slot lacks a complete file-backed pointer.
+    bool mapping_end = 2;
+    // Encoded pointer does not reach file-backed executable bytes.
+    uint64 non_code_pointer = 3;
+    // Slot references another validated complete object locator.
+    bool following_locator = 4;
+    // Another candidate table begins at this slot.
+    bool following_table = 5;
+  }
+}
+
+// Complete-object metadata supporting a virtual table candidate.
+message StaticRttiVirtualTable {
+  // Complete object locator address.
+  uint64 locator = 1;
+  // Complete class's type descriptor.
+  uint64 type_descriptor = 2;
+  // Virtual pointer offset within the complete object.
+  uint32 object_offset = 3;
+  // Constructor displacement offset from the locator.
+  uint32 construction_displacement = 4;
+}
+
+// Evidence establishing a candidate store's instruction boundary.
+enum StaticVirtualPointerWriteOrigin {
+  // No boundary evidence supplied.
+  STATIC_VIRTUAL_POINTER_WRITE_ORIGIN_UNSPECIFIED = 0;
+  // Reached through decoded control flow.
+  STATIC_VIRTUAL_POINTER_WRITE_ORIGIN_CONTROL_FLOW = 1;
+  // Decodable byte position without an established instruction boundary.
+  STATIC_VIRTUAL_POINTER_WRITE_ORIGIN_BYTE_SCAN = 2;
+}
+
+// Encoded write of the containing table's address; object identity remains unproven.
+message StaticObjectVirtualPointerWrite {
+  // Candidate instruction address.
+  uint64 instruction = 1;
+  // Instruction-boundary evidence.
+  StaticVirtualPointerWriteOrigin origin = 2;
+  // Memory base register.
+  StaticX86Register32 base = 3;
+  // Signed byte displacement relative to that register.
+  int32 displacement = 4;
+}
+
+// Virtual table hypothesis with explicit discovery evidence.
+message StaticVirtualTable {
+  // First method pointer slot.
+  uint64 address = 1;
+  // Complete-object evidence, absent for tables without supporting RTTI.
+  StaticRttiVirtualTable rtti = 2;
+  // Candidate pointers, ordered by slot.
+  repeated StaticVirtualMethod methods = 6;
+  // Evidence ending the run.
+  StaticVirtualTableBoundary boundary = 7;
+  // Candidate object stores preserving instruction-boundary uncertainty.
+  repeated StaticObjectVirtualPointerWrite object_writes = 8;
+}
+
+// Missing file backing for a recognized structure.
+message StaticMsvcUnmapped {
+  // Structure address.
+  uint64 address = 1;
+  // Required bytes.
+  uint64 byte_count = 2;
+}
+
+// Inconsistent flattened hierarchy subtree.
+message StaticMsvcHierarchyRange {
+  // Base descriptor index.
+  uint32 index = 1;
+  // Exclusive declared subtree end index.
+  uint64 base_end_index = 2;
+  // Exclusive containing subtree end index.
+  uint64 parent_end_index = 3;
+}
+
+// Complete class and root descriptor disagree.
+message StaticMsvcRootMismatch {
+  // Locator type descriptor address.
+  uint64 expected_address = 1;
+  // Root type descriptor address.
+  uint64 actual_address = 2;
+}
+
+// Name lacks a terminator in its bounded span.
+message StaticMsvcUnterminatedName {
+  // Type descriptor address.
+  uint64 address = 1;
+  // Maximum inspected name bytes.
+  uint64 maximum_bytes = 2;
+}
+
+// UTF-8 refusal with exact source position and failure length.
+message StaticMsvcNameEncoding {
+  // Type descriptor address.
+  uint64 address = 1;
+  // Bytes preceding the encoding failure.
+  uint64 valid_up_to = 2;
+  // Invalid byte length; absent denotes incomplete encoding.
+  optional uint64 error_length = 3;
+}
+
+// Shared bounded-text refusal.
+enum StaticTextFailure {
+  // Not declared.
+  STATIC_TEXT_FAILURE_UNSPECIFIED = 0;
+  // Empty text.
+  STATIC_TEXT_FAILURE_EMPTY = 1;
+  // Excessive byte length.
+  STATIC_TEXT_FAILURE_TOO_LONG = 2;
+  // Forbidden control character.
+  STATIC_TEXT_FAILURE_CONTROL_CHARACTER = 3;
+  // Leading or trailing whitespace.
+  STATIC_TEXT_FAILURE_SURROUNDING_WHITESPACE = 4;
+}
+
+// Exact bounded-text refusal for a type name.
+message StaticMsvcNameValue {
+  // Type descriptor address.
+  uint64 address = 1;
+  // Shared invariant that failed.
+  StaticTextFailure failure = 2;
+  // Kind of text being validated.
+  string label = 3 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT];
+  // Byte bound for excessive text.
+  optional uint64 maximum_bytes = 4;
+  // Actual excessive text length.
+  optional uint64 actual_bytes = 5;
+}
+
+// Declared structure above the declared-structure-size limit; the other structures of the image remain usable.
+message StaticMsvcDeclaredStructureSize {
+  // Declared structure address.
+  uint64 address = 1;
+  // Configured declared-structure-size limit in bytes.
+  uint64 limit_bytes = 2;
+  // Bytes the structure declares.
+  uint64 attempted_bytes = 3;
+}
+
+// Per-candidate refusal; unrelated metadata candidates remain usable.
+message StaticMsvcDiagnostic {
+  // Metadata descriptor address supporting this candidate.
+  uint64 address = 1;
+  // Exact typed cause and its structured fields.
+  oneof cause {
+    // Missing backing for a complete structure.
+    StaticMsvcUnmapped unmapped = 2;
+    // Unsupported PE32 locator signature.
+    uint32 locator_signature = 3;
+    // Unsupported hierarchy signature.
+    uint32 hierarchy_signature = 4;
+    // Hierarchy has no complete-class entry.
+    bool empty_hierarchy = 5;
+    // A subtree exceeds its containing subtree.
+    StaticMsvcHierarchyRange hierarchy_range = 6;
+    // Root describes a different complete class.
+    StaticMsvcRootMismatch root_mismatch = 7;
+    // Type descriptor address with unsupported decoration.
+    uint64 type_decoration = 8;
+    // Name lacks its terminator.
+    StaticMsvcUnterminatedName unterminated_name = 9;
+    // Name's exact UTF-8 source error.
+    StaticMsvcNameEncoding name_encoding = 10;
+    // Name's exact bounded-text source error.
+    StaticMsvcNameValue name_value = 11;
+    // Extended base descriptor address lacking its hierarchy pointer.
+    uint64 missing_base_hierarchy = 12;
+    // Exact exception-layout refusal.
+    StaticMsvcExceptionDiagnostic exception = 13;
+    // Declared structure above the declared-structure-size limit.
+    StaticMsvcDeclaredStructureSize declared_structure_size = 14;
+  }
+}
+
+// Compiler generation selecting an absolute PE32 exception layout.
+enum StaticExceptionVersion {
+  // Unspecified generation.
+  STATIC_EXCEPTION_VERSION_UNSPECIFIED = 0;
+  // VC6 layout.
+  STATIC_EXCEPTION_VERSION_VC6 = 1;
+  // VC7 layout.
+  STATIC_EXCEPTION_VERSION_VC7 = 2;
+  // VC8 layout.
+  STATIC_EXCEPTION_VERSION_VC8 = 3;
+}
+
+// Encoded EAX metadata assignment and direct jump association.
+message StaticExceptionRegistration {
+  // Assignment candidate address, without an inferred function entry.
+  uint64 instruction = 1;
+  // Encoded direct jump destination.
+  uint64 handler = 2;
+}
+
+// Unwind transition with a nullable cleanup action.
+message StaticExceptionUnwind {
+  // Unwind entry address.
+  uint64 descriptor = 1;
+  // Current state index.
+  sint32 state = 2;
+  // Next state, with minus one denoting the empty state.
+  sint32 to_state = 3;
+  // Encoded cleanup funclet address.
+  optional uint64 action = 4;
+}
+
+// Catch or expected-type entry, retaining raw ABI attributes.
+message StaticExceptionCatch {
+  // HandlerType descriptor address.
+  uint64 descriptor = 1;
+  // Uninterpreted handler adjectives.
+  uint32 adjectives = 2;
+  // Type descriptor, absent for an ellipsis catch.
+  optional uint64 type_descriptor = 3;
+  // Bounded type decoration, absent for an ellipsis catch.
+  optional string decorated_name = 4 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_PROGRAM];
+  // Catch-object displacement in the establisher frame.
+  sint32 object_displacement = 5;
+  // Encoded handler funclet, nullable for expected-type entries.
+  optional uint64 handler = 6;
+}
+
+// Try-state interval and its ordered handlers.
+message StaticExceptionTry {
+  // TryBlockMapEntry address.
+  uint64 descriptor = 1;
+  // First protected state.
+  sint32 low = 2;
+  // Last protected state.
+  sint32 high = 3;
+  // Highest catch state.
+  sint32 catch_high = 4;
+  // Encoded HandlerType array address.
+  uint64 handler_array = 5;
+  // Ordered catches.
+  repeated StaticExceptionCatch catches = 6;
+}
+
+// Expected-type list; its entries do not introduce code seeds.
+message StaticExceptionSpecification {
+  // ESTypeList address.
+  uint64 descriptor = 1;
+  // Encoded type-array address.
+  uint64 type_array = 2;
+  // Ordered expected types.
+  repeated StaticExceptionCatch types = 3;
+}
+
+// Versioned compiler descriptor without an inferred parent function boundary.
+message StaticExceptionFunction {
+  // FuncInfo address.
+  uint64 descriptor = 1;
+  // Compiler layout generation.
+  StaticExceptionVersion version = 2;
+  // High-order BBT processing flags.
+  uint32 bbt_flags = 3;
+  // Encoded number of exception states.
+  uint32 state_count = 4;
+  // Encoded unwind-map pointer.
+  optional uint64 unwind_map = 5;
+  // Ordered unwind transitions.
+  repeated StaticExceptionUnwind unwind = 6;
+  // Encoded try-map pointer.
+  optional uint64 try_map = 7;
+  // Ordered try regions.
+  repeated StaticExceptionTry tries = 8;
+  // Reserved PE32 IP-map count, preserved without reinterpretation.
+  uint32 ip_map_count = 9;
+  // Reserved PE32 IP-map pointer.
+  optional uint64 ip_map = 10;
+  // Expected-type list available in VC7 and VC8.
+  StaticExceptionSpecification specification = 11;
+  // Exception-model flags available in VC8.
+  optional sint32 flags = 12;
+  // Ordered encoded registration candidates.
+  repeated StaticExceptionRegistration registrations = 13;
+}
+
+// Negative signed map count.
+message StaticExceptionNegativeCount {
+  // Owning descriptor address.
+  uint64 address = 1;
+  // Encoded count.
+  sint32 count = 2;
+  // Counted field whose value is negative.
+  FuncInfoCount field = 3;
+}
+
+// Counted field of a FuncInfo record.
+enum FuncInfoCount {
+  // Not declared.
+  FUNC_INFO_COUNT_UNSPECIFIED = 0;
+  // Number of unwind map entries.
+  FUNC_INFO_COUNT_MAX_STATE = 1;
+  // Number of try block map entries.
+  FUNC_INFO_COUNT_TRY_BLOCKS = 2;
+  // Number of handlers of one try block.
+  FUNC_INFO_COUNT_CATCHES = 3;
+  // Number of expected types of an exception specification.
+  FUNC_INFO_COUNT_SPECIFICATION_TYPES = 4;
+}
+
+// State outside its containing map.
+message StaticExceptionStateRange {
+  // Owning descriptor address.
+  uint64 address = 1;
+  // Encoded state.
+  sint32 state = 2;
+  // Containing state count.
+  uint32 count = 3;
+}
+
+// Transition that fails to reduce the current state.
+message StaticExceptionUnwindOrder {
+  // Unwind entry address.
+  uint64 address = 1;
+  // Current state index.
+  uint32 state = 2;
+  // Encoded next state.
+  sint32 to_state = 3;
+}
+
+// Unordered protected and catch state interval.
+message StaticExceptionTryRange {
+  // Try descriptor address.
+  uint64 address = 1;
+  // First protected state.
+  sint32 low = 2;
+  // Last protected state.
+  sint32 high = 3;
+  // Highest catch state.
+  sint32 catch_high = 4;
+}
+
+// Table pointer that names no table where its records are counted.
+message StaticExceptionUnlinked {
+  // Address of the pointer field.
+  uint64 address = 1;
+}
+
+// Distinct structured exception metadata refusals.
+message StaticMsvcExceptionDiagnostic {
+  // Exact typed cause.
+  oneof cause {
+    // Unsupported machine number.
+    uint32 unsupported_machine = 1;
+    // Unsupported magic including BBT flags.
+    uint32 signature = 2;
+    // Negative map count.
+    StaticExceptionNegativeCount negative_count = 3;
+    // State outside its containing map.
+    StaticExceptionStateRange state_range = 4;
+    // Nondecreasing unwind transition.
+    StaticExceptionUnwindOrder unwind_order = 5;
+    // Unordered try interval.
+    StaticExceptionTryRange try_range = 6;
+    // Table pointer that names no table.
+    StaticExceptionUnlinked unlinked = 7;
+  }
+  // Tag and name of the removed remote table cause, never reused.
+  reserved 8;
+  reserved "remote_table";
+}

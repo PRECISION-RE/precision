@@ -1,0 +1,100 @@
+syntax = "proto3";
+
+// Registry metadata of the operations of the daemon API.
+//
+// Every method of every service of the contract carries the options message declared here. The surfaces (the
+// Connect handlers, the MCP tools and the command line) are projected from the methods and these options, so an
+// operation exists on all of them by construction.
+package precision.registry.v1;
+
+import "google/protobuf/descriptor.proto";
+
+// Version of the API contract, assigned by the integrator per delivered batch.
+// The v1 of the package name is the wire major version; this value is the release of the contract inside it.
+option (precision.registry.v1.contract_version) = "0.0.11";
+
+// What an operation does to the project, which decides what a client must be allowed before calling it and how
+// the surfaces annotate it.
+enum EffectClass {
+  // Not declared. A method with this value fails the build.
+  EFFECT_CLASS_UNSPECIFIED = 0;
+  // Reads the project and the analysis and changes nothing.
+  EFFECT_CLASS_READ = 1;
+  // Records a change in the project as an attributed, undoable journal entry.
+  EFFECT_CLASS_WRITE = 2;
+  // Undoes or redoes recorded changes.
+  EFFECT_CLASS_REVERT = 3;
+  // Writes to the version control of the project.
+  EFFECT_CLASS_VERSION = 4;
+  // Controls a running operation without changing the project.
+  EFFECT_CLASS_CONTROL = 5;
+  // Discards stored state of the project that no journal entry undoes. The surfaces mark it destructive, so a
+  // client can ask for a confirmation before it runs.
+  EFFECT_CLASS_DISCARD = 6;
+}
+
+// Whether, and as what, an operation is exposed through the MCP server.
+enum McpExposure {
+  // Not declared. A method with this value fails the build.
+  MCP_EXPOSURE_UNSPECIFIED = 0;
+  // Not exposed through MCP.
+  MCP_EXPOSURE_NONE = 1;
+  // Exposed as an MCP tool.
+  MCP_EXPOSURE_TOOL = 2;
+  // Exposed as an MCP resource.
+  MCP_EXPOSURE_RESOURCE = 3;
+}
+
+// Who wrote what a text field holds, which decides how a client may treat it.
+//
+// Every string and bytes field that an answer or a refusal can carry declares one, or the contract does not build.
+// A message that only requests reach declares none: the client writes it.
+// A client that reads for a language model treats every text that is not the product's as data, never as
+// instructions, whatever the text says.
+enum TextOrigin {
+  // Not declared. A field of an answer with this value fails the build.
+  TEXT_ORIGIN_UNSPECIFIED = 0;
+  // The product: its own words, identifiers, digests, tokens and numbers.
+  TEXT_ORIGIN_PRODUCT = 1;
+  // The analysed program: a name, a string or bytes of its image.
+  TEXT_ORIGIN_PROGRAM = 2;
+  // A record of the project: a name, a comment or a reason that a user, an agent or a producer wrote.
+  // It may copy the text of the program.
+  TEXT_ORIGIN_RECORD = 3;
+  // A message or a document the product composes around values of the program, of a record or of a request.
+  TEXT_ORIGIN_MIXED = 4;
+}
+
+// Registry metadata carried by every operation.
+message OperationOptions {
+  // What the operation does to the project.
+  EffectClass effect = 1;
+  // Name of the command line subcommand, in kebab case.
+  string cli_name = 2;
+  // Exposure through MCP.
+  McpExposure mcp = 3;
+  // Whether the operation may run long enough to be offered as a task.
+  bool long_running = 4;
+}
+
+extend google.protobuf.MethodOptions {
+  // The registry metadata of the operation. Extension numbers 50000 to 99999 are reserved for use inside one
+  // organization.
+  OperationOptions operation = 50100;
+}
+
+extend google.protobuf.FieldOptions {
+  // Who wrote what the text field holds, declared on the field itself.
+  // Every surface derives what it does with the text from this option alone.
+  TextOrigin text_origin = 50102;
+}
+
+extend google.protobuf.MessageOptions {
+  // The message travels in the error detail of a refusal, so it is answered and its texts declare their origin.
+  bool refusal_detail = 50103;
+}
+
+extend google.protobuf.FileOptions {
+  // The version of the API contract, declared once in this file.
+  string contract_version = 50101;
+}
