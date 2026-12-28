@@ -1,0 +1,25 @@
+[package]
+name = "precision-reproducibility"
+description = "Provider-owned immutable implementation and configuration attestations"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+bon.workspace = true
+precision-binary-model.workspace = true
+precision-bounded-text.workspace = true
+precision-project-format.workspace = true
+precision-resource-bounds.workspace = true
+precision-wire-model.workspace = true
+precision-wire-model-derive.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

@@ -1,0 +1,52 @@
+[package]
+name = "precision-project-format"
+description = "The canonical project tree: entity files of one RFC 8785 record per claim per line, the manifest, bounded parsing and the claim-level three-way merge"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+backon.workspace = true
+justjson.workspace = true
+bon.workspace = true
+precision-binary-model.workspace = true
+precision-bounded-text.workspace = true
+precision-attribution.workspace = true
+precision-claims.workspace = true
+precision-error-cause.workspace = true
+precision-journal-model.workspace = true
+precision-types.workspace = true
+precision-resource-bounds.workspace = true
+precision-version-control.workspace = true
+precision-wire-model.workspace = true
+semver.workspace = true
+precision-decimal-integer.workspace = true
+serde.workspace = true
+serde-content.workspace = true
+serde_json = { workspace = true, features = ["arbitrary_precision", "raw_value"] }
+serde_json_canonicalizer.workspace = true
+tempfile.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+triomphe.workspace = true
+unsize.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+rustix = { workspace = true, features = ["fs"] }
+
+[target.'cfg(windows)'.dependencies]
+winsafe.workspace = true
+
+[dev-dependencies]
+allocation-counter.workspace = true
+scoped-tls-hkt.workspace = true
+precision-abi.workspace = true
+precision-fixtures.workspace = true
+precision-version-control-gix.workspace = true
+proptest.workspace = true
+precision-wire-model-derive.workspace = true

@@ -1,0 +1,23 @@
+[package]
+name = "precision-build-provenance"
+description = "Compiled production build-instance identity and validation protocol"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+base16ct.workspace = true
+bon.workspace = true
+precision-bounded-text.workspace = true
+precision-reproducibility.workspace = true
+precision-decimal-integer.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

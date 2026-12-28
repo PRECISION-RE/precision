@@ -1,0 +1,26 @@
+[package]
+name = "precision-version-control-gix"
+description = "The version-control interface over gix: the checkpoint protocol with its flushes, trailers, hooks, signing and the repository configuration"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# Consults a cut-point hook at the named points of a checkpoint, for the recovery tests.
+fault-injection = ["dep:precision-cut-points"]
+
+[dependencies]
+gix.workspace = true
+precision-attribution.workspace = true
+precision-cut-points = { workspace = true, optional = true }
+precision-version-control.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+precision-cut-points.workspace = true
+tempfile.workspace = true
