@@ -1,0 +1,182 @@
+[workspace]
+resolver = "3"
+members = ["crates/*", "apps/*", "xtask"]
+
+[workspace.metadata.precision-packaging]
+package = "precision"
+binary = "precision"
+manifest = "apps/precision/Cargo.toml"
+
+[workspace.package]
+version = "0.0.24"
+edition = "2024"
+rust-version = "1.101"
+license = "MIT"
+publish = false
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+missing_debug_implementations = "warn"
+unreachable_pub = "warn"
+rust_2018_idioms = { level = "warn", priority = -1 }
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+module_name_repetitions = "allow"
+must_use_candidate = "allow"
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"
+todo = "warn"
+unimplemented = "warn"
+unreachable = "warn"
+dbg_macro = "warn"
+print_stdout = "warn"
+print_stderr = "warn"
+indexing_slicing = "warn"
+exit = "warn"
+
+[workspace.dependencies]
+allocation-counter = "0.8.1"
+anyhow = "1.0.104"
+arrayvec = { version = "0.7.8", default-features = false, features = ["std"] }
+backon = { version = "1.7.1", default-features = false, features = ["std", "std-blocking-sleep"] }
+base64 = { version = "0.23.1", default-features = false, features = ["alloc"] }
+base16ct = { version = "1.0.0", features = ["alloc"] }
+bon = "3.10.2"
+encoding_rs = "0.8.42"
+strum = { version = "0.28.0", features = ["derive"] }
+buffa = "=0.9.2"
+buffa-codegen = "=0.9.2"
+buffa-descriptor = "=0.9.2"
+bytes = "1.12.1"
+cargo_metadata = "0.23.1"
+clap = { version = "4.6.7", features = ["derive", "env", "string"] }
+connectrpc = { git = "ssh://git@github.com/PRECISION-RE/connect-rust.git", rev = "84d5c8a49fe7291457fd4021b4b61d2d09ab97c3", default-features = false, features = ["client", "gzip", "json", "server"] }
+connectrpc-build = "0.10.0"
+crates-index = { version = "4.0.2", default-features = false, features = ["sparse"] }
+dirs = "7.0.0"
+dataview = { version = "1.1.0", default-features = false }
+derive_more = { version = "=2.1.1", default-features = false, features = ["as_ref", "debug", "deref", "display"] }
+criterion = { version = "0.7.0", default-features = false, features = ["cargo_bench_support"] }
+futures-channel = "0.3.34"
+futures-util = { version = "0.3.34", default-features = false, features = ["std", "sink"] }
+getrandom = "0.4.3"
+gix = "0.91.0"
+http = "1.5.0"
+http-body-util = "0.1.5"
+hyper = "1.12.0"
+hyper-util = { version = "0.1.21", features = ["client", "client-legacy", "http1", "http2", "server", "server-auto", "service", "tokio"] }
+iced-x86 = { version = "1.21.0", default-features = false, features = ["decoder", "instr_info", "intel", "std"] }
+interprocess = { version = "2.4.6", features = ["tokio"] }
+itoa = { version = "1.0.18", default-features = false }
+jiff = { version = "1.1.1", default-features = false, features = ["std"] }
+jsonschema = { version = "0.68.0", default-features = false }
+justjson = { git = "ssh://git@github.com/PRECISION-RE/justjson.git", rev = "2976c33c12424ca04b8deb5604bde251be5a1e7d", default-features = false, features = ["std"] }
+num-bigint = { version = "0.5.1", default-features = false, features = ["std"] }
+lru = "0.19.2"
+ms-codeview = "0.1.7"
+nonempty = { version = "0.12.0", default-features = false, features = ["serialize"] }
+object = { version = "0.41.1", default-features = false, features = ["coff", "pe", "read", "std"] }
+pelite = { git = "https://github.com/CasualX/pelite.git", rev = "d9651a2f7c0137cb7e1caeb4ff3e0969bb37ff29", default-features = false, features = ["std"] }
+petgraph = { version = "0.8.3", default-features = false, features = ["std", "graphmap"] }
+precision-abi = { path = "crates/precision-abi" }
+precision-api = { path = "crates/precision-api" }
+precision-attribution = { path = "crates/precision-attribution" }
+precision-binary-model = { path = "crates/precision-binary-model" }
+precision-build-provenance = { path = "crates/precision-build-provenance" }
+precision-bounded-text = { path = "crates/precision-bounded-text" }
+precision-claims = { path = "crates/precision-claims" }
+precision-clock = { path = "crates/precision-clock" }
+precision-command-line = { path = "crates/precision-command-line" }
+precision-contract = { path = "crates/precision-contract" }
+precision-contract-projection = { path = "crates/precision-contract-projection" }
+precision-decimal-integer = { path = "crates/precision-decimal-integer" }
+precision-cpp = { path = "crates/precision-cpp" }
+precision-codeview = { path = "crates/precision-codeview" }
+precision-codeview-coff = { path = "crates/precision-codeview-coff" }
+precision-coff = { path = "crates/precision-coff" }
+precision-coff-flow = { path = "crates/precision-coff-flow" }
+precision-cut-points = { path = "crates/precision-cut-points" }
+precision-decoder = { path = "crates/precision-decoder" }
+precision-decoder-iced-x86 = { path = "crates/precision-decoder-iced-x86" }
+precision-decoder-yaxpeax-x86 = { path = "crates/precision-decoder-yaxpeax-x86" }
+precision-disassembly = { path = "crates/precision-disassembly" }
+precision-error-cause = { path = "crates/precision-error-cause" }
+precision-fixtures = { path = "crates/precision-fixtures" }
+precision-function-bodies = { path = "crates/precision-function-bodies" }
+precision-journal = { path = "crates/precision-journal" }
+precision-journal-model = { path = "crates/precision-journal-model" }
+precision-loader = { path = "crates/precision-loader" }
+precision-loader-object = { path = "crates/precision-loader-object" }
+precision-mcp = { path = "crates/precision-mcp" }
+precision-msvc = { path = "crates/precision-msvc" }
+precision-msvc-pelite = { path = "crates/precision-msvc-pelite" }
+precision-operations = { path = "crates/precision-operations" }
+precision-pass-host = { path = "crates/precision-pass-host" }
+precision-project = { path = "crates/precision-project" }
+precision-project-format = { path = "crates/precision-project-format" }
+precision-registry = { path = "crates/precision-registry" }
+precision-reproducibility = { path = "crates/precision-reproducibility" }
+precision-resource-bounds = { path = "crates/precision-resource-bounds" }
+precision-store = { path = "crates/precision-store" }
+precision-store-redb = { path = "crates/precision-store-redb" }
+precision-static-analysis = { path = "crates/precision-static-analysis" }
+precision-transport = { path = "crates/precision-transport" }
+precision-types = { path = "crates/precision-types" }
+precision-version-control = { path = "crates/precision-version-control" }
+precision-version-control-gix = { path = "crates/precision-version-control-gix" }
+precision-visible-text = { path = "crates/precision-visible-text" }
+precision-wire-model = { path = "crates/precision-wire-model" }
+precision-wire-model-derive = { path = "crates/precision-wire-model-derive" }
+proc-macro2 = "1.0.107"
+quote = "1.0.47"
+proptest = "1.11.0"
+protoc-gen-protovalidate-buffa = { version = "=0.13.2", default-features = false }
+protovalidate-buffa = { version = "=0.9.3", default-features = false }
+protox = "0.10.0"
+redb = { git = "https://github.com/PRECISION-RE/redb.git", rev = "dd5f705b56d174db851fefd8896aaef0923f132b" }
+regex-automata = { version = "0.4.19", default-features = false, features = ["std", "syntax", "meta", "nfa", "hybrid", "dfa-onepass", "perf", "unicode"] }
+regex-cursor = { version = "0.1.5", default-features = false, features = ["perf-inline"] }
+regex-syntax = { version = "0.8.12", default-features = false, features = ["std", "unicode"] }
+rmcp = { version = "3.5.1", default-features = false, features = ["macros", "server", "transport-io"] }
+rustix = { version = "1.1.5", default-features = false, features = ["process"] }
+same-file = "1.0.6"
+semver = "1.0.28"
+serde = { version = "1.0.229", features = ["derive"] }
+serde-content = { version = "0.1.2", default-features = false, features = ["serde", "std"] }
+serde_derive_internals = "0.30.0"
+serde_json = "1.0.151"
+serde_json_canonicalizer = "0.4.1"
+serde_path_to_error = "0.1.20"
+sha2 = "0.11.0"
+syn = { version = "3.0.9", features = ["full"] }
+tempfile = "3.27.0"
+scoped-tls-hkt = "=0.1.5"
+thiserror = "2.0.21"
+triomphe = { version = "=0.1.17", default-features = false, features = ["std", "unsize"] }
+unicode-general-category = "1.1.0"
+unicode-script = "0.5.9"
+unsize = "=1.1.0"
+tokio = { version = "1.53.3", features = ["io-util", "macros", "net", "rt", "rt-multi-thread", "signal", "sync", "time"] }
+tokio-util = { version = "0.7.20", default-features = false, features = ["codec"] }
+toml = "1.1.8"
+tower = "0.5.3"
+tower-http = { version = "0.7.1", default-features = false, features = ["catch-panic"] }
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", default-features = false, features = ["fmt", "std"] }
+widestring = "1.2.1"
+windows-permissions = "0.2.4"
+win-security-identifier = "0.2.0"
+winsafe = { version = "0.0.29", default-features = false, features = ["kernel"] }
+yaxpeax-arch = { version = "0.3.2", default-features = false, features = ["std"] }
+yaxpeax-x86 = { version = "2.2.0", default-features = false, features = ["fmt", "std"] }
+zerocopy = { version = "=0.9.0-alpha.0", default-features = false, features = ["derive"] }
+
+[patch.crates-io]
+buffa = { git = "ssh://git@github.com/PRECISION-RE/buffa.git", rev = "136087065026447e4f301978840bc43579c39b7d" }
+buffa-codegen = { git = "ssh://git@github.com/PRECISION-RE/buffa.git", rev = "136087065026447e4f301978840bc43579c39b7d" }
+buffa-descriptor = { git = "ssh://git@github.com/PRECISION-RE/buffa.git", rev = "136087065026447e4f301978840bc43579c39b7d" }
+buffa-types = { git = "ssh://git@github.com/PRECISION-RE/buffa.git", rev = "136087065026447e4f301978840bc43579c39b7d" }

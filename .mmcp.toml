@@ -1,0 +1,14 @@
+project_uuid = "01a1183b-d37d-7a63-b0d3-91ceed8dbf89"
+project_slug = "precision"
+project_remote_only = false
+
+[subscriptions]
+no_default_global = false
+auto_detect_languages = false
+languages = []
+groups = ["rust"]
+memories = [
+    "019d9567-748a-73c3-afc4-546e976ea1e0:reporting/periodic-report-layout",
+    "01a1183b-d37d-7a63-b0d3-91ceed8dbf89:feedback/reporting/quantified-eta",
+]
+tags = []

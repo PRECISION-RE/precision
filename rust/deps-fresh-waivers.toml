@@ -1,0 +1,31 @@
+# Register of the upgrades the freshness gate accepts as blocked.
+# A [[waiver]] entry holds crate, in_use, newer and reason: the crate, the version in use,
+# the newer version the upgrade is blocked from and the technical reason that blocks it.
+# It covers exactly that gap, for a direct dependency held back by a requirement: a newer version than the one named,
+# or a gap that no longer exists, fails the gate, and a lock file that is not updated is never accepted.
+# A transitive package held back by its dependents is listed by the gate itself and needs no waiver.
+# Checked by `cargo run -p xtask -- deps-fresh`.
+
+[[waiver]]
+crate = "criterion"
+in_use = "0.7.0"
+newer = "0.8.2"
+reason = "Published Criterion 0.8.2 requires alloca 0.4 on Windows and Unix even without default features; alloca compiles alloca.c through cc. Criterion 0.7.0 is the newest published release without that native compilation."
+
+[[waiver]]
+crate = "buffa"
+in_use = "0.9.2"
+newer = "0.10.0"
+reason = "ConnectRPC 0.10.0 and connectrpc-build 0.10.0 require buffa ^0.9.2. Generated messages must use the same patched runtime as the transport."
+
+[[waiver]]
+crate = "buffa-codegen"
+in_use = "0.9.2"
+newer = "0.10.0"
+reason = "connectrpc-build 0.10.0 requires buffa-codegen ^0.9.2 and protoc-gen-protovalidate-buffa 0.13.2 requires ^0.9.1. The generators must emit for one runtime."
+
+[[waiver]]
+crate = "buffa-descriptor"
+in_use = "0.9.2"
+newer = "0.10.0"
+reason = "protovalidate-buffa-protos 0.7.2 requires buffa-descriptor ^0.9.2. The 0.10.0 descriptor types require a different buffa runtime."
