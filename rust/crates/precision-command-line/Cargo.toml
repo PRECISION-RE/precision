@@ -1,0 +1,24 @@
+[package]
+name = "precision-command-line"
+description = "The command line of the registry operations: the clap commands built from the command model, the request each invocation makes, and the presentation of the answer"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+bon.workspace = true
+clap.workspace = true
+precision-contract.workspace = true
+precision-contract-projection.workspace = true
+precision-visible-text.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+precision-registry.workspace = true

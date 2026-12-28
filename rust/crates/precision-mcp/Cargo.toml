@@ -1,0 +1,50 @@
+[package]
+name = "precision-mcp"
+description = "The MCP server of the daemon: the tools generated from the operation registry, the calls through the handlers of the API, and the long operations as tasks"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+bon.workspace = true
+bytes.workspace = true
+connectrpc.workspace = true
+futures-util.workspace = true
+justjson.workspace = true
+precision-api.workspace = true
+precision-attribution.workspace = true
+precision-bounded-text.workspace = true
+precision-contract-projection.workspace = true
+precision-registry.workspace = true
+precision-resource-bounds.workspace = true
+precision-transport.workspace = true
+precision-visible-text.workspace = true
+rmcp.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+jsonschema.workspace = true
+precision-contract.workspace = true
+precision-decoder-iced-x86.workspace = true
+precision-decoder-yaxpeax-x86.workspace = true
+precision-fixtures.workspace = true
+precision-loader-object.workspace = true
+precision-operations.workspace = true
+precision-project.workspace = true
+precision-reproducibility.workspace = true
+precision-store-redb.workspace = true
+precision-version-control.workspace = true
+precision-version-control-gix.workspace = true
+rmcp = { workspace = true, features = ["client"] }
+tempfile.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }

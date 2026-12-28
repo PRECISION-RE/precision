@@ -1,0 +1,79 @@
+[package]
+name = "precision"
+description = "Precision: the binary that runs the operations directly, serves them as a daemon, and acts as the client of a running daemon"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "precision"
+path = "src/main.rs"
+
+[features]
+default = ["mcp"]
+# Serves the operations to a language model over MCP on standard input and output.
+mcp = ["dep:precision-error-cause", "dep:precision-mcp", "dep:rmcp"]
+# Aborts the process at the cut point named on the command line, for the recovery tests.
+fault-injection = [
+    "dep:precision-cut-points",
+    "precision-project/fault-injection",
+    "precision-version-control-gix/fault-injection",
+]
+
+[dependencies]
+clap.workspace = true
+dirs.workspace = true
+precision-api.workspace = true
+precision-attribution.workspace = true
+precision-binary-model.workspace = true
+precision-bounded-text.workspace = true
+precision-build-provenance.workspace = true
+precision-command-line.workspace = true
+precision-contract.workspace = true
+precision-contract-projection.workspace = true
+precision-cut-points = { workspace = true, optional = true }
+precision-decoder-iced-x86.workspace = true
+precision-decoder-yaxpeax-x86.workspace = true
+precision-error-cause = { workspace = true, optional = true }
+precision-loader-object.workspace = true
+precision-msvc-pelite.workspace = true
+precision-mcp = { workspace = true, optional = true }
+precision-operations.workspace = true
+precision-project.workspace = true
+precision-project-format.workspace = true
+precision-registry.workspace = true
+precision-resource-bounds.workspace = true
+precision-reproducibility.workspace = true
+precision-store.workspace = true
+precision-store-redb.workspace = true
+precision-transport.workspace = true
+precision-version-control.workspace = true
+precision-version-control-gix.workspace = true
+rmcp = { workspace = true, optional = true }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+toml.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[build-dependencies]
+precision-build-provenance.workspace = true
+precision-bounded-text.workspace = true
+precision-project-format.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+bon.workspace = true
+precision-fixtures.workspace = true
+precision-pass-host.workspace = true
+precision-wire-model.workspace = true
+rmcp = { workspace = true, features = ["client"] }
+tempfile.workspace = true
+tokio = { workspace = true, features = ["process"] }
