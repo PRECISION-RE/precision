@@ -1,0 +1,17 @@
+[package]
+name = "precision-error-cause"
+description = "Pointer ownership with direct access to the original diagnostic cause"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+derive_more.workspace = true
+
+[dev-dependencies]
+thiserror.workspace = true

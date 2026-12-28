@@ -1,0 +1,19 @@
+[package]
+name = "precision-pass-host"
+description = "Execution of analysis passes under panic containment and a cooperative time budget, with the in-flight record and the safe-mode selection"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+bon.workspace = true
+precision-bounded-text.workspace = true
+precision-clock.workspace = true
+precision-error-cause.workspace = true
+precision-resource-bounds.workspace = true
+thiserror.workspace = true

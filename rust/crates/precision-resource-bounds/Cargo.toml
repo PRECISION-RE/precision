@@ -1,0 +1,25 @@
+[package]
+name = "precision-resource-bounds"
+description = "Named resource bounds with their defaults and the typed error raised when a bound is reached"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+precision-clock.workspace = true
+precision-decimal-integer.workspace = true
+precision-wire-model.workspace = true
+serde.workspace = true
+bon.workspace = true
+thiserror.workspace = true
+triomphe.workspace = true
+strum.workspace = true
+unsize.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

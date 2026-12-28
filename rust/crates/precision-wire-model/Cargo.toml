@@ -1,0 +1,21 @@
+[package]
+name = "precision-wire-model"
+description = "Immutable structural views of declared wire models"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+bon.workspace = true
+nonempty.workspace = true
+thiserror.workspace = true
+triomphe.workspace = true
+unsize.workspace = true
+
+[dev-dependencies]
+precision-fixtures.workspace = true

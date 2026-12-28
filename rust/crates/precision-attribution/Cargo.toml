@@ -1,0 +1,22 @@
+[package]
+name = "precision-attribution"
+description = "Attribution record of every change and the tracking levels that reduce it"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+bon.workspace = true
+precision-bounded-text.workspace = true
+precision-wire-model.workspace = true
+precision-wire-model-derive.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

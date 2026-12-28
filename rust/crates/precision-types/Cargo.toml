@@ -1,0 +1,26 @@
+[package]
+name = "precision-types"
+description = "Shared address-independent semantic type identities and shapes"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+bon.workspace = true
+precision-binary-model.workspace = true
+precision-bounded-text.workspace = true
+precision-wire-model.workspace = true
+precision-wire-model-derive.workspace = true
+serde.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+num-bigint.workspace = true
+proptest.workspace = true
+serde_json.workspace = true

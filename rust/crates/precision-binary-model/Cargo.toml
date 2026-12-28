@@ -1,0 +1,26 @@
+[package]
+name = "precision-binary-model"
+description = "Input identity, address spaces and the mapping between the file and runtime images of an analysed binary"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+base16ct.workspace = true
+bon.workspace = true
+precision-decimal-integer.workspace = true
+precision-wire-model.workspace = true
+precision-wire-model-derive.workspace = true
+serde.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+precision-fixtures.workspace = true
+proptest.workspace = true
+serde_json.workspace = true

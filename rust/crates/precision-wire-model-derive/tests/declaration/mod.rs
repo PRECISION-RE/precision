@@ -1,0 +1,9 @@
+mod adjacent_variants;
+mod checked_source;
+mod decimal_fields;
+mod declared_fields;
+mod external_mixed;
+mod generic_fields;
+mod named_variants;
+mod renamed_fields;
+mod represented_owned;

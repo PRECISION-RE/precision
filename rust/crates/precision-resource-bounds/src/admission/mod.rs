@@ -1,0 +1,72 @@
+mod arc_allocation;
+mod bound_declarations;
+mod bound_role;
+mod detached_memory_reservation;
+mod diagnostic_continuation_state;
+mod diagnostic_reservations;
+mod error;
+mod identity_bounds;
+mod live_memory_reservation;
+mod memory_change;
+mod memory_reservation;
+mod memory_scope;
+mod memory_transaction;
+mod pending_diagnostic_retention;
+mod prepared_diagnostic_retention;
+mod prepared_live_memory;
+mod producer_memory_binding;
+mod producer_memory_binding_error;
+mod producer_memory_preparation;
+mod resource_admission;
+mod resource_limit;
+mod resource_reservation;
+mod resource_run;
+mod resource_run_owner;
+mod resource_usage;
+mod root_resource_scope;
+mod root_resource_scope_error;
+mod run_attestation;
+mod run_bound;
+mod scoped_memory;
+mod scoped_memory_registration;
+mod shared_memory_counter;
+mod usage_guard;
+mod usage_root;
+mod usage_state;
+mod wire;
+mod workspace_ledger;
+
+pub use arc_allocation::requested_bytes as arc_allocation_requested_bytes;
+pub use bound_declarations::BoundDeclarations;
+pub use bound_role::BoundRole;
+pub use detached_memory_reservation::DetachedMemoryReservation;
+pub use diagnostic_reservations::{DiagnosticContinuation, DiagnosticReservations};
+pub use error::DiagnosticRetentionError;
+pub use error::{
+    DetachedMemoryAdoptionError, IdentityBoundRefusal, ItemBoundError, MemoryDetachError,
+    ResourceRunError,
+};
+pub use identity_bounds::IdentityBounds;
+pub use live_memory_reservation::LiveMemoryReservation;
+pub use memory_reservation::MemoryReservation;
+pub use pending_diagnostic_retention::PendingDiagnosticRetention;
+pub use prepared_diagnostic_retention::PreparedDiagnosticRetention;
+pub use producer_memory_binding_error::ProducerMemoryBindingError;
+pub use resource_admission::ResourceAdmission;
+pub use resource_limit::ResourceLimit;
+pub use resource_reservation::ResourceReservation;
+pub use resource_run::ResourceRun;
+pub use resource_run_owner::ResourceRunOwner;
+pub use resource_usage::ResourceUsage;
+pub use root_resource_scope::RootResourceScope;
+pub use root_resource_scope_error::RootResourceScopeError;
+pub use run_attestation::RunAttestation;
+pub use scoped_memory::{DelegatedMemory, ScopedMemory};
+pub use scoped_memory_registration::ScopedMemoryRegistration;
+
+mod source;
+pub use error::RunAttestationMemberError;
+
+mod resource_text;
+pub use error::ResourceTextError;
+pub use resource_text::ResourceText;
