@@ -1,0 +1,9 @@
+pub(super) const MAX_CARGO_NAME_BYTES: usize = 256;
+pub(crate) const DEFAULT_PROFILE: &str = "release";
+pub(super) const RECIPE_KEY: &str = "precision-packaging";
+pub(super) const MANIFEST_FILE: &str = "provenance.json";
+pub(super) const STAGING_DIRECTORY: &str = "bundle";
+pub(super) const TARGET_DIRECTORY: &str = "target";
+pub(super) const BUILD_DIRECTORY: &str = "build";
+pub(super) const TRANSACTION_PREFIX: &str = ".precision-package-";
+pub(super) const COMPILATION_PREFIX: &str = "precision-build-";

@@ -1,0 +1,100 @@
+cmake_minimum_required(VERSION 3.25)
+project(precision_windows_corpus LANGUAGES CXX)
+
+if(NOT MSVC)
+    message(FATAL_ERROR "This corpus records MSVC ABI and linker behavior")
+endif()
+
+enable_testing()
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+set(CMAKE_CXX_FLAGS "")
+foreach(configuration DEBUG RELEASE RELWITHDEBINFO MINSIZEREL)
+    set(CMAKE_CXX_FLAGS_${configuration} "")
+endforeach()
+
+function(corpus_target name source runtime)
+    add_executable(${name} ${source})
+    target_compile_features(${name} PRIVATE cxx_std_20)
+    file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/assembly/${name}")
+    target_compile_options(${name} PRIVATE /W4 /WX /EHsc /Zi /Gy /FAs
+        "/Fa${CMAKE_CURRENT_BINARY_DIR}/assembly/${name}/")
+    target_link_options(${name} PRIVATE /DEBUG:FULL /INCREMENTAL:NO
+        "/MAP:${CMAKE_CURRENT_BINARY_DIR}/${name}.map")
+    set_target_properties(${name} PROPERTIES MSVC_RUNTIME_LIBRARY "${runtime}")
+    if(source STREQUAL "flow/main.cpp")
+        add_test(NAME ${name} COMMAND ${name} 7)
+        set_tests_properties(${name} PROPERTIES
+            PASS_REGULAR_EXPRESSION "flow: switch=31 calls=42 tls=8 strings=22")
+        add_test(NAME ${name}_noreturn COMMAND ${name} exit)
+        set_tests_properties(${name}_noreturn PROPERTIES
+            PASS_REGULAR_EXPRESSION "flow: noreturn=0")
+    else()
+        add_test(NAME ${name} COMMAND ${name} 7)
+        if(name STREQUAL "objects_no_rtti")
+            set(expected_cast "disabled")
+        else()
+            set(expected_cast "ok")
+        endif()
+        set_tests_properties(${name} PROPERTIES PASS_REGULAR_EXPRESSION
+            "objects: value=24 cast=${expected_cast} guard=1")
+    endif()
+endfunction()
+
+corpus_target(flow_debug flow/main.cpp MultiThreadedDebugDLL)
+target_compile_options(flow_debug PRIVATE /Od /Ob0 /GS)
+target_link_options(flow_debug PRIVATE /OPT:NOREF /OPT:NOICF)
+
+corpus_target(flow_optimized flow/main.cpp MultiThreadedDLL)
+target_compile_options(flow_optimized PRIVATE /O2 /Ob2 /GS)
+target_link_options(flow_optimized PRIVATE /OPT:REF /OPT:ICF)
+
+corpus_target(flow_ltcg flow/main.cpp MultiThreadedDLL)
+target_compile_options(flow_ltcg PRIVATE /O2 /Ob2 /GL /GS)
+target_link_options(flow_ltcg PRIVATE /LTCG /OPT:REF /OPT:ICF)
+
+if(CMAKE_SIZEOF_VOID_P EQUAL 4)
+    corpus_target(flow_fastcall flow/main.cpp MultiThreadedDLL)
+    target_compile_options(flow_fastcall PRIVATE /O2 /Ob0 /Gr /GS-)
+    corpus_target(flow_stdcall flow/main.cpp MultiThreadedDLL)
+    target_compile_options(flow_stdcall PRIVATE /O1 /Ob0 /Gz /GS)
+endif()
+
+foreach(profile debug optimized no_rtti ltcg)
+    corpus_target(objects_${profile} objects/main.cpp MultiThreadedDLL)
+    if(profile STREQUAL "debug")
+        target_compile_options(objects_${profile} PRIVATE /Od /Ob0 /GR /GS)
+        set_target_properties(objects_${profile} PROPERTIES
+            MSVC_RUNTIME_LIBRARY MultiThreadedDebug)
+    else()
+        target_compile_options(objects_${profile} PRIVATE /O2 /GS)
+        target_link_options(objects_${profile} PRIVATE /OPT:REF /OPT:ICF)
+        if(profile STREQUAL "no_rtti")
+            target_compile_options(objects_${profile} PRIVATE /Ob0 /GR-)
+            target_compile_definitions(objects_${profile} PRIVATE CORPUS_NO_RTTI)
+        else()
+            target_compile_options(objects_${profile} PRIVATE /Ob2 /GR)
+        endif()
+        if(profile STREQUAL "ltcg")
+            target_compile_options(objects_${profile} PRIVATE /GL)
+            target_link_options(objects_${profile} PRIVATE /LTCG)
+        endif()
+    endif()
+endforeach()
+
+add_library(flow_exports SHARED flow/exports.cpp)
+target_compile_features(flow_exports PRIVATE cxx_std_20)
+target_compile_options(flow_exports PRIVATE /W4 /WX /O2 /Ob0 /EHsc /Zi /Gy /GS)
+target_link_options(flow_exports PRIVATE /DEBUG:FULL /INCREMENTAL:NO /OPT:REF
+    /OPT:ICF "/MAP:${CMAKE_CURRENT_BINARY_DIR}/flow_exports.map")
+set_target_properties(flow_exports PROPERTIES MSVC_RUNTIME_LIBRARY MultiThreadedDLL)
+
+add_executable(flow_dll_consumer flow/dll_consumer.cpp)
+target_compile_features(flow_dll_consumer PRIVATE cxx_std_20)
+target_compile_options(flow_dll_consumer PRIVATE /W4 /WX /O2 /EHsc /Zi /GS)
+target_link_options(flow_dll_consumer PRIVATE /DEBUG:FULL /INCREMENTAL:NO
+    "/MAP:${CMAKE_CURRENT_BINARY_DIR}/flow_dll_consumer.map")
+target_link_libraries(flow_dll_consumer PRIVATE flow_exports)
+set_target_properties(flow_dll_consumer PROPERTIES MSVC_RUNTIME_LIBRARY MultiThreadedDLL)
+add_test(NAME flow_dll_consumer COMMAND flow_dll_consumer)
+set_tests_properties(flow_dll_consumer PROPERTIES
+    PASS_REGULAR_EXPRESSION "dll: value=61")

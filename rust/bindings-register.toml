@@ -1,0 +1,65 @@
+# Register of the crates that bind an operating-system or foreign interface.
+# A workspace member declares a registered crate as a direct dependency only when its entry lists the member.
+# Use through a third-party crate is outside the register: tokio reaching libc does not make libc a dependency of the member.
+# A binding user is tolerated as a last resort and names the replacement planned in the long term.
+# Checked by `cargo run -p xtask -- bindings-register` and by `cargo run -p xtask -- purity`.
+
+[[binding]]
+crate = "windows-sys"
+kind = "operating-system-interface"
+reason = "Win32 declarations linked through raw-dylib; the operating system offers no other interface."
+
+[[binding]]
+crate = "windows-link"
+kind = "operating-system-interface"
+reason = "raw-dylib import macro behind the Win32 declarations."
+
+[[binding]]
+crate = "libc"
+kind = "operating-system-interface"
+reason = "C library declarations for the POSIX system interface."
+
+[[binding]]
+crate = "nix"
+kind = "operating-system-interface"
+reason = "Wrappers over the POSIX system interface declared by libc."
+
+[[binding]]
+crate = "rustix"
+kind = "operating-system-interface"
+reason = "System-call wrappers, raw system calls on Linux."
+dependents = ["precision-project-format", "precision-transport"]
+
+[[binding]]
+crate = "winsafe"
+kind = "operating-system-interface"
+reason = "Declares the Win32 file replacement and exclusive move interfaces directly and exposes safe Rust calls."
+dependents = ["precision-project-format"]
+
+[[binding]]
+crate = "interprocess"
+kind = "binding-user"
+reason = "Serves the daemon's local endpoint through named pipes on Windows and Unix sockets elsewhere, reaching windows-sys and windows-link."
+replacement = "A pure-Rust local endpoint that sets a user-only security descriptor, once one exists."
+dependents = ["precision-transport"]
+
+[[binding]]
+crate = "win-security-identifier"
+kind = "binding-user"
+reason = "Reads the security identifier of the user from the token of the process, to set the owner and the access of the daemon's pipe and to compare accounts; reaches windows-sys."
+replacement = "A safe token-user query in the standard library or in a maintained pure-Rust crate, once one exists."
+dependents = ["precision-transport"]
+
+[[binding]]
+crate = "windows-permissions"
+kind = "binding-user"
+reason = "Reads and replaces Windows file security descriptors through safe handle APIs, reaching winapi."
+replacement = "Safe file-security operations in the standard library or a maintained pure-Rust crate."
+dependents = ["precision-transport"]
+
+[[binding]]
+crate = "same-file"
+kind = "binding-user"
+reason = "Compares retained Windows file objects across atomic record publication, reaching winapi-util."
+replacement = "Stable file object identity comparisons in the standard library."
+dependents = ["precision-transport"]
