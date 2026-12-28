@@ -1,0 +1,20 @@
+[package]
+name = "precision-decoder-yaxpeax-x86"
+description = "The decoder interface implemented over yaxpeax-x86, the second decoder of the differential comparison"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+precision-binary-model.workspace = true
+precision-decoder.workspace = true
+yaxpeax-arch.workspace = true
+yaxpeax-x86.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true

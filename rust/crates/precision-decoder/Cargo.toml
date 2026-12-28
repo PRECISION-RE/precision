@@ -1,0 +1,21 @@
+[package]
+name = "precision-decoder"
+description = "The decoder interface and the model of a decoded instruction: length, normalized mnemonic and operand tokens"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+precision-reproducibility.workspace = true
+bon.workspace = true
+precision-binary-model.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

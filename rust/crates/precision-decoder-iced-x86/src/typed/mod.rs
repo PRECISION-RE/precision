@@ -1,0 +1,24 @@
+mod absolute_register_store;
+mod copied_immediate;
+mod decoding;
+mod encoding;
+mod flags_written;
+mod memory_immediate_store;
+mod no_operation;
+pub(crate) mod prologue;
+mod pushed_immediate;
+mod register_address;
+mod register_copy;
+mod register_immediate;
+mod register_use;
+mod registers;
+mod semantics;
+mod stack_change;
+mod stack_register;
+mod value_place;
+
+pub(crate) use decoding::decode;
+pub(crate) use decoding::decode_with_fields;
+pub(crate) use registers::register32;
+pub(crate) use semantics::typed_instruction_of;
+pub(crate) use value_place::{memory_place, register_part};

@@ -1,0 +1,32 @@
+[package]
+name = "precision-disassembly"
+description = "Linear disassembly of a section as a pass, its semantic-token encoding and the comparison of two decoders"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+bon.workspace = true
+precision-binary-model.workspace = true
+precision-decoder.workspace = true
+precision-loader.workspace = true
+precision-pass-host.workspace = true
+precision-resource-bounds.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+criterion.workspace = true
+precision-decoder-iced-x86.workspace = true
+precision-decoder-yaxpeax-x86.workspace = true
+precision-fixtures.workspace = true
+precision-loader-object.workspace = true
+proptest.workspace = true
+
+[[bench]]
+name = "disassembly"
+harness = false
