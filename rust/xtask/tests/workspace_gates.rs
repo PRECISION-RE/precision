@@ -5,7 +5,7 @@ use std::path::Path;
 use xtask::{BindingsRegisterGate, CargoRunner, DenyPolicy, PurityProbe, WorkspaceFiles};
 
 fn workspace_files() -> WorkspaceFiles {
-    WorkspaceFiles::new(Path::new(env!("CARGO_MANIFEST_DIR")).join(".."))
+    WorkspaceFiles::new(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
 }
 
 #[test]

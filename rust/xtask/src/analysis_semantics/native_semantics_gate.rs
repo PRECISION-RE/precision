@@ -81,7 +81,7 @@ impl<'a> NativeSemanticsGate<'a> {
     fn oracle_arguments(&self, target_directory: Option<OsString>) -> Vec<OsString> {
         let target = target_directory
             .filter(|directory| !directory.is_empty())
-            .unwrap_or_else(|| self.files.root().join("../target").into_os_string());
+            .unwrap_or_else(|| self.files.root().join("target").into_os_string());
         vec![
             OsString::from("test"),
             OsString::from("--manifest-path"),

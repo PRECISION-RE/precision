@@ -28,7 +28,7 @@ fn the_nested_cargo_test_uses_one_explicit_target_directory() {
     let runner = CargoRunner::with_program("cargo");
     let gate = NativeSemanticsGate::new(&files, &runner);
     let selected = OsString::from("build with spaces");
-    let local = files.root().join("../target").into_os_string();
+    let local = files.root().join("target").into_os_string();
     for (configured, expected) in [
         (Some(selected.clone()), selected),
         (None, local.clone()),
