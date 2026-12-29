@@ -1,6 +1,7 @@
 use precision_binary_model::InputIdentity;
 use precision_claims::NamespaceId;
 
+use super::binding_integer::BindingInteger;
 use crate::NamespaceSource;
 
 /// Complete logical control and exact selected producing envelope in one physical family.
@@ -13,5 +14,5 @@ pub(super) struct MetadataBinding {
     control: InputIdentity,
     production: Option<InputIdentity>,
     bytes_verified: Option<bool>,
-    retention_limit_value: Option<u64>,
+    retention_limit_value: Option<BindingInteger>,
 }

@@ -1,6 +1,7 @@
 use precision_binary_model::InputIdentity;
 use precision_claims::NamespaceId;
 
+use super::binding_integer::BindingInteger;
 use crate::NamespaceSource;
 
 /// Exact payload ownership independent of replaceable producing metadata.
@@ -10,6 +11,6 @@ pub(super) struct PayloadBinding {
     namespace: NamespaceId,
     source: NamespaceSource,
     content: InputIdentity,
-    generation: u64,
+    generation: BindingInteger,
     incarnation: InputIdentity,
 }

@@ -12,6 +12,8 @@ use super::support::{call_then_memory_code, publish_native, select_request};
 use crate::common::native_publication::native_fixture;
 use crate::common::{Project, assert_edit, name_claim, person};
 
+mod metadata;
+
 /// An entry count one below what the namespace of `project` retains, above what the dependency graph of a run charges.
 fn lowered(project: &Project, namespace: NamespaceId) -> ResourceBounds {
     let summary = project
@@ -92,86 +94,6 @@ fn held_by_entry_count() -> NamespaceState {
             limit: RetentionLimit::EntryCount,
         },
     }
-}
-
-#[test]
-fn metadata_continuation_tracks_exposed_retention_limit_when_the_view_is_unchanged() {
-    use precision_journal::{NamespaceMetadataPageRequest, NamespaceSource};
-    use precision_resource_bounds::ScopedMemory;
-
-    let (project, namespace) = selected_and_published();
-    let summary = project
-        .journal
-        .namespace_summaries_page(None, None, 16)
-        .unwrap()
-        .continue_value()
-        .expect("summary page must complete")
-        .items
-        .into_iter()
-        .find(|summary| summary.namespace == namespace)
-        .unwrap();
-    let entries = summary.claim_rows + summary.read_rows;
-    assert!(entries > 3);
-    let project =
-        project.reopened_with_bounds(ResourceBounds::builder().entry_count(entries - 1).build());
-    append_a_claim(&project, 1);
-    assert_eq!(state(&project, namespace), held_by_entry_count());
-    let request = NamespaceMetadataPageRequest::builder()
-        .source(NamespaceSource::Observed)
-        .limit(1)
-        .build();
-    let memory = ScopedMemory::new(project.journal.bounds());
-    let result = project
-        .journal
-        .with_namespace_metadata_page(&request, &memory, &|| Ok(()), |page| {
-            Ok::<_, precision_journal::JournalError>(std::ops::ControlFlow::Continue((
-                page.binding(),
-                page.revision(),
-            )))
-        })
-        .unwrap();
-    let std::ops::ControlFlow::Continue(result) = result else {
-        panic!("metadata page stopped")
-    };
-    let (binding, revision) = result.unwrap();
-    drop(memory);
-    let project =
-        project.reopened_with_bounds(ResourceBounds::builder().entry_count(entries - 2).build());
-    assert_eq!(state(&project, namespace), held_by_entry_count());
-    let memory = ScopedMemory::new(project.journal.bounds());
-    let next_revision = project
-        .journal
-        .with_namespace_metadata_page(&request, &memory, &|| Ok(()), |page| {
-            Ok::<_, precision_journal::JournalError>(std::ops::ControlFlow::Continue(
-                page.revision(),
-            ))
-        })
-        .unwrap();
-    let std::ops::ControlFlow::Continue(next_revision) = next_revision else {
-        panic!("metadata page stopped")
-    };
-    let next_revision = next_revision.unwrap();
-    assert_eq!(
-        revision, next_revision,
-        "the test isolates the exposed retention figure from the view identity"
-    );
-    let continuation = NamespaceMetadataPageRequest::builder()
-        .source(NamespaceSource::Observed)
-        .binding(binding)
-        .limit(1)
-        .build();
-    let result =
-        project
-            .journal
-            .with_namespace_metadata_page(&continuation, &memory, &|| Ok(()), |_| {
-                Ok::<_, precision_journal::JournalError>(std::ops::ControlFlow::Continue(()))
-            });
-    assert!(matches!(
-        result,
-        Err(precision_journal::JournalError::Derived(
-            DerivedError::StaleCursor
-        ))
-    ));
 }
 
 #[test]

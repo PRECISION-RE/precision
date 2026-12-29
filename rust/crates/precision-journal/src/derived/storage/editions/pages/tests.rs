@@ -432,6 +432,64 @@ fn source_validation_and_binding_preserve_the_original_checkpoint_and_live_sibli
 }
 
 #[test]
+fn payload_cursors_keep_existing_numbers_and_distinguish_large_family_generations() {
+    use std::num::NonZeroU64;
+
+    use precision_binary_model::InputIdentity;
+    use precision_project_format::encode_identity;
+    use serde_json::json;
+
+    use super::super::binding_integer::BindingInteger;
+    use crate::schema::FamilyGeneration;
+
+    let fixture = item_fixture();
+    let bounds = ResourceBounds::default();
+    let memory = ScopedMemory::new(&bounds);
+    let incarnation = InputIdentity::of_content(b"catalogue");
+    let source = NamespaceSource::Observed;
+    let largest_safe = u64::try_from(precision_decimal_integer::MAX_SAFE_JSON_INTEGER).unwrap();
+    for (generation, token) in [
+        (1, json!(1)),
+        (largest_safe, json!(largest_safe)),
+        (largest_safe + 1, json!("9007199254740992")),
+        (largest_safe + 2, json!("9007199254740993")),
+        (u64::MAX, json!("18446744073709551615")),
+    ] {
+        let position = PagePosition {
+            location: fixture.source,
+            generation: FamilyGeneration::new(NonZeroU64::new(generation).unwrap()),
+        };
+        assert_eq!(
+            serde_json::to_value(BindingInteger::new(generation)).unwrap(),
+            token
+        );
+        let expected = json!({
+            "namespace": fixture.source.namespace,
+            "source": source,
+            "content": fixture.digest,
+            "generation": token,
+            "incarnation": incarnation,
+        });
+        let binding = payload_binding(
+            position,
+            fixture.digest,
+            source,
+            incarnation,
+            &memory,
+            &mut || Ok(()),
+        )
+        .unwrap()
+        .continue_value()
+        .expect("payload binding completes");
+        assert_eq!(
+            binding,
+            InputIdentity::of_content(&encode_identity(&expected).unwrap())
+        );
+        assert_eq!(memory.retained_bytes(), 0);
+    }
+}
+
+#[test]
 fn a_stop_after_actual_payload_delivery_prevents_further_delivery_and_preserves_original_rows() {
     let fixture = item_fixture();
     let reader = fixture.store.read().unwrap();

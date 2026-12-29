@@ -9,6 +9,7 @@ use precision_store::{SnapshotValues, StoreError, StoreRead, TableName};
 use precision_wire_model::{SourceModel, WireValue};
 
 use super::super::{emission::hash_value_checked, namespace_measures::AttestationOwnerMeasure};
+use super::binding_integer::BindingInteger;
 use super::control::NamespaceControl;
 use super::error::MetadataSourceReadError;
 use super::identity::EditionIdentity;
@@ -153,7 +154,9 @@ where
                 production.measures.measures().memory
                     <= bounds.limit(precision_resource_bounds::ResourceBound::PassMemory)
             }))
-            .maybe_retention_limit_value(retention_limit.map(|limit| bounds.limit(limit.bound())))
+            .maybe_retention_limit_value(
+                retention_limit.map(|limit| BindingInteger::new(bounds.limit(limit.bound()))),
+            )
             .build();
         hash_value_checked(&binding, self.memory, &mut || checkpoint())
     }

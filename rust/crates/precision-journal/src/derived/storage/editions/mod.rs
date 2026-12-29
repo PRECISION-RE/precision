@@ -2,6 +2,7 @@
 
 pub(super) mod attestation;
 mod attestation_rows;
+mod binding_integer;
 mod callback_preparation;
 mod candidate_catalogue;
 mod candidate_items;

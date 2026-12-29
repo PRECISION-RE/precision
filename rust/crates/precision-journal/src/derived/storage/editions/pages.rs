@@ -12,6 +12,7 @@ use precision_store::StoreRead;
 use precision_wire_model::{Projection, SourceConstruction, WireValue};
 
 use super::super::emission::hash_value_checked;
+use super::binding_integer::BindingInteger;
 use super::claim_source::match_candidate_after_checkpoint;
 use super::item_key::{EditionItemKey, EditionItemKeyBytes};
 use super::item_partition::verify_item_partition;
@@ -644,7 +645,7 @@ where
         .namespace(position.location.namespace)
         .source(source)
         .content(digest)
-        .generation(position.generation.get())
+        .generation(BindingInteger::new(position.generation.get()))
         .incarnation(incarnation)
         .build();
     hash_value_checked(&binding, memory, checkpoint)
