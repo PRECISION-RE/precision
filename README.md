@@ -9,9 +9,21 @@ The current preview focuses on static analysis of 32-bit Windows PE files.
 - Search strings in a stored analysis report.
 - Access the same project from the CLI and the Model Context Protocol (MCP) server.
 
+## Build from source
+
+Use Rust 1.101 or later.  
+The build currently requires SSH access to the private dependencies in the [workspace manifest](rust/Cargo.toml).
+
+```sh
+cd rust
+cargo build --release -p precision
+```
+
+By default, Cargo writes the executable to `rust/target/release/`.
+
 ## First analysis
 
-Put the packaged `precision` executable on your `PATH` and configure your Git author identity.  
+Put the `precision` executable on your `PATH` and configure your Git author identity.  
 If you sign Git commits, make sure your signing key is available.
 
 Start in a directory containing `sample.exe` and use a new directory named `demo` for the project.  
@@ -55,19 +67,6 @@ precision --project demo search-strings --input <id> --literal error
 ```
 
 > This command searches the report for strings containing `error` without running the analysis again.
-
-## Build from source
-
-Use Rust 1.101 or later with Git and SSH access to the dependencies in the [workspace manifest](rust/Cargo.toml).  
-Run this command in PowerShell from the repository root.
-
-```powershell
-cargo run --locked --manifest-path rust/Cargo.toml --target-dir rust/target -p xtask -- `
-    --workspace-root "$PWD/rust" package --output "$PWD/rust/target/package"
-```
-
-The command prints the path to the bundle containing the executable and `provenance.json`.  
-The manifest records the build identity and executable hash.
 
 ## License
 
