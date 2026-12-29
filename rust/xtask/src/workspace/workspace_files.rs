@@ -2,8 +2,7 @@ use std::path::{Path, PathBuf};
 
 use super::constants::{
     BASELINE_DIRECTORY_NAME, BASELINE_FILE_NAME, BINDINGS_REGISTER_FILE_NAME,
-    CONTRACT_DIRECTORY_NAME, DENY_POLICY_FILE_NAME, MANIFEST_FILE_NAME, REPOSITORY_ROOT_RELATIVE,
-    WAIVER_REGISTER_FILE_NAME,
+    CONTRACT_DIRECTORY_NAME, DENY_POLICY_FILE_NAME, MANIFEST_FILE_NAME, WAIVER_REGISTER_FILE_NAME,
 };
 
 /// Files of the Cargo workspace the gates read, located from its root directory.
@@ -49,12 +48,10 @@ impl WorkspaceFiles {
         self.root.join(BINDINGS_REGISTER_FILE_NAME)
     }
 
-    /// Directory of the contract sources, beside the workspace.
+    /// Directory of the contract sources at the workspace root.
     #[must_use]
     pub fn contract_directory(&self) -> PathBuf {
-        self.root
-            .join(REPOSITORY_ROOT_RELATIVE)
-            .join(CONTRACT_DIRECTORY_NAME)
+        self.root.join(CONTRACT_DIRECTORY_NAME)
     }
 
     /// File that holds the descriptor set of the last released contract.
@@ -73,7 +70,7 @@ mod tests {
     use super::WorkspaceFiles;
 
     #[test]
-    fn every_file_is_located_directly_under_the_root() {
+    fn workspace_paths_are_relative_to_the_repository() {
         let files = WorkspaceFiles::new("workspace-root");
         assert_eq!(
             files.manifest(),
@@ -85,20 +82,19 @@ mod tests {
         );
         assert_eq!(
             files.waiver_register(),
-            Path::new("workspace-root").join("deps-fresh-waivers.toml")
+            Path::new("workspace-root").join("rust/deps-fresh-waivers.toml")
         );
         assert_eq!(
             files.bindings_register(),
-            Path::new("workspace-root").join("bindings-register.toml")
+            Path::new("workspace-root").join("rust/bindings-register.toml")
         );
         assert_eq!(
             files.contract_directory(),
-            Path::new("workspace-root").join("..").join("proto")
+            Path::new("workspace-root").join("proto")
         );
         assert_eq!(
             files.contract_baseline(),
             Path::new("workspace-root")
-                .join("..")
                 .join("proto")
                 .join("compatibility-baseline")
                 .join("precision-contract.binpb")

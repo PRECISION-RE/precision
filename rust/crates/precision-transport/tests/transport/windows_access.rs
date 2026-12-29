@@ -7,7 +7,7 @@
 //!
 //! The case of a daemon that runs elevated needs an elevated process and the consent of the operator: it is the one
 //! ignored test, `elevated_daemon_stays_reachable_by_a_medium_integrity_client`, run with
-//! `cargo test --manifest-path <worktree>\rust\Cargo.toml --target-dir <worktree>\target -p precision-transport
+//! `cargo test -p precision-transport
 //! --test transport --locked -- --ignored --exact windows_access::elevated_daemon_stays_reachable_by_a_medium_integrity_client`
 //! from an elevated terminal.
 

@@ -1,5 +1,5 @@
-//! The contract gates over a repository laid out like the real one: a workspace directory beside the contract
-//! sources, with the registry options and the validation rules copied from the real contract.
+//! Exercise the contract gates with `proto/` under the workspace root.
+//! Copy the registry options and validation rules from the real contract.
 
 #[cfg(test)]
 mod contract_gates {
@@ -53,7 +53,7 @@ service Svc {
         .to_owned()
     }
 
-    /// A temporary repository: `rust/` for the workspace root and `proto/` for the contract.
+    /// A temporary workspace with its contract in `proto/`.
     struct Repository {
         directory: TempDir,
     }
@@ -62,7 +62,6 @@ service Svc {
         /// A repository whose contract holds the registry options, the validation rules and `body` as one fixture.
         fn with_fixture(body: &str) -> Self {
             let directory = tempfile::tempdir().unwrap();
-            fs::create_dir_all(directory.path().join("rust")).unwrap();
             let repository = Self { directory };
             for shared in [
                 "precision/registry/v1/registry.proto",
@@ -86,7 +85,7 @@ service Svc {
         }
 
         fn files(&self) -> WorkspaceFiles {
-            WorkspaceFiles::new(self.directory.path().join("rust"))
+            WorkspaceFiles::new(self.directory.path())
         }
 
         fn baseline_bytes(&self) -> Vec<u8> {
@@ -302,9 +301,8 @@ service Svc {
     #[test]
     fn the_contract_of_the_repository_is_compatible_with_a_baseline_written_from_it() {
         let directory = tempfile::tempdir().unwrap();
-        fs::create_dir_all(directory.path().join("rust")).unwrap();
         copy_directory(&real_contract_root(), &directory.path().join("proto"));
-        let files = WorkspaceFiles::new(directory.path().join("rust"));
+        let files = WorkspaceFiles::new(directory.path());
         let gate = ContractCompatibilityGate::new(&files);
 
         let written = gate.write_baseline(false).unwrap();

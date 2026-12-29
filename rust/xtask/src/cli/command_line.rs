@@ -4,10 +4,11 @@ use clap::Parser;
 
 use super::gate_command::GateCommand;
 
-/// Root of the workspace this task runner belongs to: the parent of its own crate directory.
+/// The repository root containing `rust/xtask`.
 fn default_workspace_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
+        .and_then(Path::parent)
         .map_or_else(|| PathBuf::from("."), Path::to_path_buf)
 }
 
@@ -118,15 +119,12 @@ mod tests {
     }
 
     #[test]
-    fn the_workspace_root_defaults_to_the_parent_of_the_task_runner_crate() {
+    fn the_workspace_root_defaults_to_the_repository_containing_the_task_runner() {
         let parsed = CommandLine::try_parse_from(["xtask", "bindings-register"]).unwrap();
-        assert!(
-            parsed
-                .workspace_root
-                .join("xtask")
-                .join("Cargo.toml")
-                .is_file()
-        );
+        let root = parsed.workspace_root;
+        assert!(root.join("Cargo.toml").is_file());
+        assert!(root.join("rust/xtask/Cargo.toml").is_file());
+        assert!(root.join("proto").is_dir());
     }
 
     #[test]

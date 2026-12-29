@@ -12,14 +12,13 @@ The current preview focuses on static analysis of 32-bit Windows PE files.
 ## Build from source
 
 Use Rust 1.101 or later.  
-The build currently requires SSH access to the private dependencies in the [workspace manifest](rust/Cargo.toml).
+The build currently requires SSH access to the private dependencies in the [workspace manifest](Cargo.toml).
 
 ```sh
-cd rust
-cargo build --release -p precision
+cargo build --release
 ```
 
-By default, Cargo writes the executable to `rust/target/release/`.
+By default, Cargo writes the executable to `target/release/`.
 
 ## First analysis
 

@@ -1,11 +1,11 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "apps/*", "xtask"]
+members = ["rust/crates/*", "rust/apps/*", "rust/xtask"]
 
 [workspace.metadata.precision-packaging]
 package = "precision"
 binary = "precision"
-manifest = "apps/precision/Cargo.toml"
+manifest = "rust/apps/precision/Cargo.toml"
 
 [workspace.package]
 version = "0.0.24"
@@ -82,55 +82,55 @@ nonempty = { version = "0.12.0", default-features = false, features = ["serializ
 object = { version = "0.41.1", default-features = false, features = ["coff", "pe", "read", "std"] }
 pelite = { git = "https://github.com/CasualX/pelite.git", rev = "d9651a2f7c0137cb7e1caeb4ff3e0969bb37ff29", default-features = false, features = ["std"] }
 petgraph = { version = "0.8.3", default-features = false, features = ["std", "graphmap"] }
-precision-abi = { path = "crates/precision-abi" }
-precision-api = { path = "crates/precision-api" }
-precision-attribution = { path = "crates/precision-attribution" }
-precision-binary-model = { path = "crates/precision-binary-model" }
-precision-build-provenance = { path = "crates/precision-build-provenance" }
-precision-bounded-text = { path = "crates/precision-bounded-text" }
-precision-claims = { path = "crates/precision-claims" }
-precision-clock = { path = "crates/precision-clock" }
-precision-command-line = { path = "crates/precision-command-line" }
-precision-contract = { path = "crates/precision-contract" }
-precision-contract-projection = { path = "crates/precision-contract-projection" }
-precision-decimal-integer = { path = "crates/precision-decimal-integer" }
-precision-cpp = { path = "crates/precision-cpp" }
-precision-codeview = { path = "crates/precision-codeview" }
-precision-codeview-coff = { path = "crates/precision-codeview-coff" }
-precision-coff = { path = "crates/precision-coff" }
-precision-coff-flow = { path = "crates/precision-coff-flow" }
-precision-cut-points = { path = "crates/precision-cut-points" }
-precision-decoder = { path = "crates/precision-decoder" }
-precision-decoder-iced-x86 = { path = "crates/precision-decoder-iced-x86" }
-precision-decoder-yaxpeax-x86 = { path = "crates/precision-decoder-yaxpeax-x86" }
-precision-disassembly = { path = "crates/precision-disassembly" }
-precision-error-cause = { path = "crates/precision-error-cause" }
-precision-fixtures = { path = "crates/precision-fixtures" }
-precision-function-bodies = { path = "crates/precision-function-bodies" }
-precision-journal = { path = "crates/precision-journal" }
-precision-journal-model = { path = "crates/precision-journal-model" }
-precision-loader = { path = "crates/precision-loader" }
-precision-loader-object = { path = "crates/precision-loader-object" }
-precision-mcp = { path = "crates/precision-mcp" }
-precision-msvc = { path = "crates/precision-msvc" }
-precision-msvc-pelite = { path = "crates/precision-msvc-pelite" }
-precision-operations = { path = "crates/precision-operations" }
-precision-pass-host = { path = "crates/precision-pass-host" }
-precision-project = { path = "crates/precision-project" }
-precision-project-format = { path = "crates/precision-project-format" }
-precision-registry = { path = "crates/precision-registry" }
-precision-reproducibility = { path = "crates/precision-reproducibility" }
-precision-resource-bounds = { path = "crates/precision-resource-bounds" }
-precision-store = { path = "crates/precision-store" }
-precision-store-redb = { path = "crates/precision-store-redb" }
-precision-static-analysis = { path = "crates/precision-static-analysis" }
-precision-transport = { path = "crates/precision-transport" }
-precision-types = { path = "crates/precision-types" }
-precision-version-control = { path = "crates/precision-version-control" }
-precision-version-control-gix = { path = "crates/precision-version-control-gix" }
-precision-visible-text = { path = "crates/precision-visible-text" }
-precision-wire-model = { path = "crates/precision-wire-model" }
-precision-wire-model-derive = { path = "crates/precision-wire-model-derive" }
+precision-abi = { path = "rust/crates/precision-abi" }
+precision-api = { path = "rust/crates/precision-api" }
+precision-attribution = { path = "rust/crates/precision-attribution" }
+precision-binary-model = { path = "rust/crates/precision-binary-model" }
+precision-build-provenance = { path = "rust/crates/precision-build-provenance" }
+precision-bounded-text = { path = "rust/crates/precision-bounded-text" }
+precision-claims = { path = "rust/crates/precision-claims" }
+precision-clock = { path = "rust/crates/precision-clock" }
+precision-command-line = { path = "rust/crates/precision-command-line" }
+precision-contract = { path = "rust/crates/precision-contract" }
+precision-contract-projection = { path = "rust/crates/precision-contract-projection" }
+precision-decimal-integer = { path = "rust/crates/precision-decimal-integer" }
+precision-cpp = { path = "rust/crates/precision-cpp" }
+precision-codeview = { path = "rust/crates/precision-codeview" }
+precision-codeview-coff = { path = "rust/crates/precision-codeview-coff" }
+precision-coff = { path = "rust/crates/precision-coff" }
+precision-coff-flow = { path = "rust/crates/precision-coff-flow" }
+precision-cut-points = { path = "rust/crates/precision-cut-points" }
+precision-decoder = { path = "rust/crates/precision-decoder" }
+precision-decoder-iced-x86 = { path = "rust/crates/precision-decoder-iced-x86" }
+precision-decoder-yaxpeax-x86 = { path = "rust/crates/precision-decoder-yaxpeax-x86" }
+precision-disassembly = { path = "rust/crates/precision-disassembly" }
+precision-error-cause = { path = "rust/crates/precision-error-cause" }
+precision-fixtures = { path = "rust/crates/precision-fixtures" }
+precision-function-bodies = { path = "rust/crates/precision-function-bodies" }
+precision-journal = { path = "rust/crates/precision-journal" }
+precision-journal-model = { path = "rust/crates/precision-journal-model" }
+precision-loader = { path = "rust/crates/precision-loader" }
+precision-loader-object = { path = "rust/crates/precision-loader-object" }
+precision-mcp = { path = "rust/crates/precision-mcp" }
+precision-msvc = { path = "rust/crates/precision-msvc" }
+precision-msvc-pelite = { path = "rust/crates/precision-msvc-pelite" }
+precision-operations = { path = "rust/crates/precision-operations" }
+precision-pass-host = { path = "rust/crates/precision-pass-host" }
+precision-project = { path = "rust/crates/precision-project" }
+precision-project-format = { path = "rust/crates/precision-project-format" }
+precision-registry = { path = "rust/crates/precision-registry" }
+precision-reproducibility = { path = "rust/crates/precision-reproducibility" }
+precision-resource-bounds = { path = "rust/crates/precision-resource-bounds" }
+precision-store = { path = "rust/crates/precision-store" }
+precision-store-redb = { path = "rust/crates/precision-store-redb" }
+precision-static-analysis = { path = "rust/crates/precision-static-analysis" }
+precision-transport = { path = "rust/crates/precision-transport" }
+precision-types = { path = "rust/crates/precision-types" }
+precision-version-control = { path = "rust/crates/precision-version-control" }
+precision-version-control-gix = { path = "rust/crates/precision-version-control-gix" }
+precision-visible-text = { path = "rust/crates/precision-visible-text" }
+precision-wire-model = { path = "rust/crates/precision-wire-model" }
+precision-wire-model-derive = { path = "rust/crates/precision-wire-model-derive" }
 proc-macro2 = "1.0.107"
 quote = "1.0.47"
 proptest = "1.11.0"
