@@ -1,9 +1,61 @@
 use std::convert::Infallible;
 use std::ops::ControlFlow;
 
-use precision_resource_bounds::{ResourceBounds, ScopedMemory};
+use precision_resource_bounds::{ResourceBound, ResourceBoundError, ResourceBounds, ScopedMemory};
 
-use crate::{SourceKind, SourceMode, visit_checked_source, visit_source};
+use crate::{SourceError, SourceKind, SourceMode, visit_checked_source, visit_source};
+
+#[test]
+fn frame_growth_preserves_the_original_accounting_overflow() {
+    let input = b"0 \t[ [ [] ] ]";
+    let mode = SourceMode::Subvalue { offset: 1 };
+    let mut bounds = ResourceBounds::default();
+    bounds.set_limit(ResourceBound::PassMemory, u64::MAX);
+    let memory = ScopedMemory::new(&bounds);
+
+    // Two frames share the first byte. Growth charges both buffers until the old one is released.
+    for (held, offset, additional, visits) in [(u64::MAX, 3, 1, 0), (u64::MAX - 1, 7, 2, 2)] {
+        let sibling = memory.reserve(held).unwrap();
+        for checked in [false, true] {
+            let mut seen = 0;
+            let mut visit = || {
+                seen += 1;
+                Ok::<_, Infallible>(ControlFlow::Continue(()))
+            };
+            let result = if checked {
+                visit_checked_source(
+                    input,
+                    &memory,
+                    mode,
+                    &mut || Ok::<_, Infallible>(()),
+                    &mut |_| visit(),
+                )
+            } else {
+                visit_source(input, &memory, mode, &mut |_| visit())
+            };
+            let SourceError::Admission {
+                offset: refused,
+                source,
+            } = result.unwrap_err()
+            else {
+                panic!("expected frame admission to fail")
+            };
+            assert_eq!(refused, offset);
+            assert_eq!(
+                source,
+                ResourceBoundError::AccountingOverflow {
+                    bound: ResourceBound::PassMemory,
+                    current: u64::MAX,
+                    additional,
+                }
+            );
+            assert_eq!(seen, visits);
+            assert_eq!(memory.retained_bytes(), held);
+        }
+        drop(sibling);
+        assert_eq!(memory.retained_bytes(), 0);
+    }
+}
 
 #[test]
 fn retained_tokens_keep_absolute_boundaries_and_roles_in_both_visitors() {

@@ -25,17 +25,28 @@ pub(super) fn parity_as<S: SourceModel, T: DeserializeOwned + Serialize + WireVa
     let bounds = ResourceBounds::default();
     let memory = ScopedMemory::new(&bounds);
     let document = SourceDocument::parse(bytes, &memory).unwrap();
+    assert_projection::<S, _>(&document, &owned, modes);
+    assert_eq!(memory.retained_bytes(), 0);
+}
+
+pub(super) fn assert_projection<S: SourceModel, T: Serialize + WireValue>(
+    document: &SourceDocument<'_, '_, '_, ResourceBounds>,
+    owned: &T,
+    modes: &[EmissionMode],
+) {
     for &mode in modes {
         let expected = match mode {
-            EmissionMode::Record => encode_record(&owned).unwrap(),
-            EmissionMode::Identity => encode_identity(&owned).unwrap(),
+            EmissionMode::Record => encode_record(owned).unwrap(),
+            EmissionMode::Identity => encode_identity(owned).unwrap(),
         };
         let mut expected_hash = HashSink::new();
-        emit_scoped(&owned, mode, &mut expected_hash).unwrap();
+        emit_scoped(owned, mode, &mut expected_hash).unwrap();
         let expected_hash = expected_hash.finish();
+        let mut deliveries = 0;
         assert_eq!(
             document
                 .with_model::<S, Infallible>(&mut |value| {
+                    deliveries += 1;
                     let mut count = CountSink::default();
                     emit_scoped(value, mode, &mut count).unwrap();
                     assert_eq!(count.count(), expected.len() as u64);
@@ -53,6 +64,6 @@ pub(super) fn parity_as<S: SourceModel, T: DeserializeOwned + Serialize + WireVa
                 .unwrap(),
             Projection::Completed
         );
+        assert_eq!(deliveries, 1, "each projection must reach the sinks once");
     }
-    assert_eq!(memory.retained_bytes(), 0);
 }

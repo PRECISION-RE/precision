@@ -9,6 +9,8 @@
 
 #[path = "stored_roots_matrix/lexical.rs"]
 mod lexical;
+#[path = "stored_roots_matrix/replay.rs"]
+mod replay;
 #[path = "support/source_parity.rs"]
 mod source_parity;
 #[path = "support/stored_roots.rs"]
