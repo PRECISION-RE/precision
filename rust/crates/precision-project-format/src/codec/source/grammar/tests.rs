@@ -1,3 +1,5 @@
+mod retained;
+
 use std::convert::Infallible;
 use std::ops::ControlFlow;
 

@@ -7,6 +7,8 @@
 #![cfg(test)]
 #![forbid(unsafe_code)]
 
+#[path = "stored_roots_matrix/lexical.rs"]
+mod lexical;
 #[path = "support/source_parity.rs"]
 mod source_parity;
 #[path = "support/stored_roots.rs"]
