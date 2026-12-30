@@ -1,5 +1,6 @@
 use precision_claims::{Element, NamespaceId};
-use precision_project_format::{CountSink, EmissionMode};
+use precision_decimal_integer::MAX_SAFE_JSON_INTEGER;
+use precision_project_format::{CountSink, EmissionError, EmissionMode};
 use precision_wire_model::WireValue;
 use std::ops::ControlFlow;
 
@@ -117,11 +118,25 @@ impl CandidateMeasurement {
         Ok(ControlFlow::Continue(()))
     }
 
+    /// Bounds all numeric measures before either publication path constructs a header.
+    ///
+    /// Each row contributes a nonempty key, and the total also includes every value and both indexes.
+    /// The total therefore bounds each row count and the combined length of the values.
+    ///
+    /// # Errors
+    /// Returns the canonical integer refusal if the measured total cannot be a safe JSON number.
     pub(super) fn finish(
         self,
         held: &super::super::namespace_candidate::NamespaceCandidate<'_>,
-    ) -> NamespaceMeasures {
-        NamespaceMeasures {
+    ) -> Result<NamespaceMeasures, CandidateItemsError> {
+        if i128::from(self.bytes) > MAX_SAFE_JSON_INTEGER {
+            return Err(JournalError::Emission(EmissionError::UnsafeInteger {
+                negative: false,
+                magnitude: self.bytes,
+            })
+            .into());
+        }
+        Ok(NamespaceMeasures {
             counts: self.counts,
             bytes: self.bytes,
             memory: self.memory,
@@ -129,6 +144,9 @@ impl CandidateMeasurement {
             mapping_present: held.qualification.is_some(),
             evidence_present: held.evidence.is_some(),
             read_revision_present: held.read_revision.is_some(),
-        }
+        })
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -69,7 +69,7 @@ where
     let frame = memory.reserve(
         (EMISSION_FRAME_BYTES
             + size_of::<CandidateMeasurement>()
-            + size_of::<NamespaceMeasures>()
+            + size_of::<Result<NamespaceMeasures, CandidateItemsError>>()
             + size_of::<CountSink>()
             + size_of::<Result<ControlFlow<()>, CanonicalEmissionError>>()
             + size_of::<(usize, u64, [u8; size_of::<u64>()])>()
@@ -120,6 +120,6 @@ where
         return Ok(ControlFlow::Break(()));
     }
     Ok(ControlFlow::Continue(
-        ReservedNamespaceMeasures::from_admitted(measured.finish(&held), reservation),
+        ReservedNamespaceMeasures::from_admitted(measured.finish(&held)?, reservation),
     ))
 }
