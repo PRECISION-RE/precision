@@ -6,13 +6,13 @@ use crate::{
     SourceContext, projection_checkpoint,
 };
 
-/// Original-account preparation for one explicit collection producer.
 /// The builder once the context is set, then each later member of it in turn.
 type ContextSet = collection_preparation_builder::SetContext;
 type ConstructionSet = collection_preparation_builder::SetConstruction<ContextSet>;
 type FrameSet = collection_preparation_builder::SetGrant<ConstructionSet>;
 type ScopeSet = collection_preparation_builder::SetScope<FrameSet>;
 
+/// Original-account preparation for one explicit collection producer.
 #[derive(bon::Builder)]
 #[builder(start_fn(vis = ""), builder_type(vis = ""))]
 pub(in crate::source) struct CollectionPreparation<

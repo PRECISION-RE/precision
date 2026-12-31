@@ -279,7 +279,6 @@ fn prepare_element_diagnostic<'account, E: std::error::Error + Send + Sync + 'st
     preparation.map(|preparation| (preparation, bootstrap))
 }
 
-/// Constructs the element from its address form, or from its type form when the address form refuses it.
 /// Gives a failed construction to the reporter that owns it, releasing the retained bootstrap after it.
 #[expect(clippy::unreachable, reason = "a transferred failure never continues")]
 fn transfer_failure<T>(
@@ -319,6 +318,7 @@ fn transfer_failure<T>(
 impl SourceConstruction for Element {
     type Value = Self;
 
+    /// Constructs the element from its address form, or from its type form when the address form refuses it.
     fn construct_direct(
         model_operation: &precision_wire_model::ModelOperation<'_, '_, '_, Self::Error>,
         source: SourceNode<'_>,
