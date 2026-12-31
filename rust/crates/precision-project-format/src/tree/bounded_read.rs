@@ -9,12 +9,13 @@ use super::error::ReadError;
 /// Reads the file at `path`, refusing one larger than the bound on the size of a project file.
 ///
 /// The size is checked before the read and again on what was read, so a file that grows meanwhile is still bounded.
+/// A link at `path` itself is not followed.
 ///
 /// # Errors
 ///
 /// [`ReadError::Bound`] for a file that is too large, [`ReadError::Io`] when the file cannot be read.
 pub fn read_bounded(path: &Path, bounds: &ResourceBounds) -> Result<Vec<u8>, ReadError> {
-    read_opened(&File::open(path)?, bounds)
+    read_opened(&precision_no_follow::open_file(path)?, bounds)
 }
 
 /// Reads `file`, which its caller opened and has not read, under the bound on the size of a project file.

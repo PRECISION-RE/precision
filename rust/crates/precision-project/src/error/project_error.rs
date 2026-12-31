@@ -3,6 +3,7 @@ use std::path::PathBuf;
 
 use precision_bounded_text::TextValueError;
 use precision_journal::{JournalError, Sequence};
+use precision_no_follow::LinkRefused;
 use precision_project_format::{ManifestError, TreeError};
 use precision_store::OpenError;
 use precision_version_control::VersionControlError;
@@ -20,6 +21,9 @@ pub enum ProjectError {
     /// Version control failed.
     #[error("version control failed")]
     VersionControl(#[from] VersionControlError),
+    /// A link stands where a file or a folder of the project belongs.
+    #[error("nothing of this project is read or written through a link")]
+    Linked(#[source] LinkRefused),
     /// The project tree cannot be read.
     #[error("the project tree cannot be read")]
     Tree(#[from] TreeError),

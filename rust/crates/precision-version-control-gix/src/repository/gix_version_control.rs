@@ -8,7 +8,7 @@ use std::sync::Arc;
 use precision_version_control::VersionControlError;
 
 use super::repository_setup::RepositorySetup;
-use crate::constants::REPOSITORY_ENTRY;
+use crate::constants::{ATTRIBUTES_FILE, IGNORE_FILE, PROJECT_DIRECTORY, REPOSITORY_ENTRY};
 
 /// Version control of a project tree over the git repository at its root.
 pub struct GixVersionControl {
@@ -24,8 +24,19 @@ impl GixVersionControl {
     /// # Errors
     ///
     /// [`VersionControlError::NotARepository`] when `root` holds no repository.
+    /// [`VersionControlError::Linked`] when a file the version control reads or writes is a link.
     pub fn open(root: &Path) -> Result<Self, VersionControlError> {
-        Ok(Self::from_repository(Self::open_repository(root)?, root))
+        let repository = Self::open_repository(root)?;
+        Self::look_at_managed(root)?;
+        Ok(Self::from_repository(repository, root))
+    }
+
+    /// Refuses a link at a file the version control reads and writes at the root of the working tree.
+    fn look_at_managed(root: &Path) -> Result<(), VersionControlError> {
+        for managed in [ATTRIBUTES_FILE, IGNORE_FILE] {
+            precision_no_follow::look(root, managed)?;
+        }
+        Ok(())
     }
 
     /// Opens the repository whose working tree is `root`.
@@ -63,11 +74,23 @@ impl GixVersionControl {
     /// # Errors
     ///
     /// [`VersionControlError`] when the repository cannot be created or the setup cannot be written.
+    /// [`VersionControlError::Linked`] when a file of a project is a link, before anything is created.
     pub fn initialize(root: &Path, setup: &RepositorySetup) -> Result<Self, VersionControlError> {
+        // A folder that came from somebody else can already hold what a project would write.
+        let received = || -> Result<(), VersionControlError> {
+            precision_no_follow::look_below(root, PROJECT_DIRECTORY)?;
+            Self::look_at_managed(root)
+        };
         let repository = match Self::open_repository(root) {
-            Ok(repository) => repository,
-            Err(VersionControlError::NotARepository { .. }) => gix::init(root)
-                .map_err(|error| VersionControlError::git("create the repository", error))?,
+            Ok(repository) => {
+                received()?;
+                repository
+            }
+            Err(VersionControlError::NotARepository { .. }) => {
+                received()?;
+                gix::init(root)
+                    .map_err(|error| VersionControlError::git("create the repository", error))?
+            }
             Err(error) => return Err(error),
         };
         let connector = Self::from_repository(repository, root);

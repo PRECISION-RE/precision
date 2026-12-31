@@ -24,6 +24,7 @@ precision-clock.workspace = true
 precision-cut-points = { workspace = true, optional = true }
 precision-error-cause.workspace = true
 precision-journal.workspace = true
+precision-no-follow.workspace = true
 precision-pass-host.workspace = true
 precision-project-format.workspace = true
 precision-resource-bounds.workspace = true

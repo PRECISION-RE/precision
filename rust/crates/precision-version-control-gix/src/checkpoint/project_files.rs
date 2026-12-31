@@ -18,11 +18,16 @@ pub(crate) struct ProjectFile {
 }
 
 /// The two files that carry the setup of the repository and exist on the disk, sorted by path.
-pub(crate) fn collect_managed(root: &Path) -> Vec<ProjectFile> {
+///
+/// # Errors
+///
+/// [`VersionControlError::Linked`] when one of them is a link.
+pub(crate) fn collect_managed(root: &Path) -> Result<Vec<ProjectFile>, VersionControlError> {
     let mut files = Vec::new();
     for managed in [ATTRIBUTES_FILE, IGNORE_FILE] {
+        precision_no_follow::look(root, managed)?;
         let absolute = root.join(managed);
-        if fs::metadata(&absolute).is_ok_and(|metadata| metadata.is_file()) {
+        if fs::symlink_metadata(&absolute).is_ok_and(|metadata| metadata.is_file()) {
             files.push(ProjectFile {
                 relative: managed.to_owned(),
                 absolute,
@@ -30,7 +35,7 @@ pub(crate) fn collect_managed(root: &Path) -> Vec<ProjectFile> {
         }
     }
     files.sort();
-    files
+    Ok(files)
 }
 
 /// Lists the files of the working tree a checkpoint is compared with, sorted by path: every regular file of the
@@ -38,7 +43,8 @@ pub(crate) fn collect_managed(root: &Path) -> Vec<ProjectFile> {
 ///
 /// The temporary files a crash left behind are not part of the project.
 pub(crate) fn collect(root: &Path) -> Result<Vec<ProjectFile>, VersionControlError> {
-    let mut files = collect_managed(root);
+    let mut files = collect_managed(root)?;
+    precision_no_follow::look_below(root, PROJECT_DIRECTORY)?;
     walk(&root.join(PROJECT_DIRECTORY), PROJECT_DIRECTORY, &mut files)?;
     files.sort();
     Ok(files)

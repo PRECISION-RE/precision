@@ -1,4 +1,3 @@
-use std::fs;
 use std::io::{self, Write};
 use std::path::Path;
 
@@ -18,8 +17,11 @@ impl GixVersionControl {
     /// Adds to the repository what git needs to treat the project tree as Precision does.
     pub(crate) fn install(&self, setup: &RepositorySetup) -> Result<(), VersionControlError> {
         let ignore_line = format!("{}{IGNORE_DIRECTORY_SUFFIX}", setup.local_state_directory());
-        Self::ensure_line(&self.root.join(IGNORE_FILE), &ignore_line)?;
-        Self::ensure_line(&self.root.join(ATTRIBUTES_FILE), ATTRIBUTES_LINE)?;
+        // The lock of git writes to where a link leads, so each file is looked at just before.
+        let ignore = precision_no_follow::hold(&self.root, IGNORE_FILE)?;
+        Self::ensure_line(&ignore, &ignore_line)?;
+        let attributes = precision_no_follow::hold(&self.root, ATTRIBUTES_FILE)?;
+        Self::ensure_line(&attributes, ATTRIBUTES_LINE)?;
         self.merge_driver_registration(setup.merge_driver_command())
             .map(|_| ())
     }
@@ -55,7 +57,7 @@ impl GixVersionControl {
 
     /// The text of `path`, empty when the file does not exist.
     fn read_text(path: &Path) -> Result<String, VersionControlError> {
-        match fs::read_to_string(path) {
+        match precision_no_follow::open_file(path).and_then(io::read_to_string) {
             Ok(text) => Ok(text),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(String::new()),
             Err(source) => Err(VersionControlError::Io {

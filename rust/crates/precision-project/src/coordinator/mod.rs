@@ -3,6 +3,7 @@ mod checkpoint;
 mod file_recovery;
 mod project;
 pub(crate) mod projection_entry;
+mod received;
 mod recovery;
 mod session;
 

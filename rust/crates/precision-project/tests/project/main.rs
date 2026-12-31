@@ -22,6 +22,8 @@ mod persisted_transition;
 #[cfg(feature = "fault-injection")]
 mod power_cut;
 #[cfg(test)]
+mod received;
+#[cfg(test)]
 #[cfg(feature = "fault-injection")]
 mod recovery;
 #[cfg(test)]

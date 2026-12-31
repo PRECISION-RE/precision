@@ -119,7 +119,7 @@ impl VersionControl for GixVersionControl {
         let tip = Self::tip_object(&repo)?;
         let tree = tip.map(|tip| Self::tree_of(&repo, tip)).transpose()?;
         let committed = managed_files(&repo, tree)?;
-        let working = working_blobs(&repo, &project_files::collect(&self.root)?)?;
+        let working = working_blobs(&repo, &self.root, &project_files::collect(&self.root)?)?;
         Ok(TreeStatus::new(differing_paths(&committed, &working)))
     }
 

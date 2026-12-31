@@ -20,6 +20,7 @@ precision-attribution.workspace = true
 precision-claims.workspace = true
 precision-error-cause.workspace = true
 precision-journal-model.workspace = true
+precision-no-follow.workspace = true
 precision-types.workspace = true
 precision-resource-bounds.workspace = true
 precision-version-control.workspace = true

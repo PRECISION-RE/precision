@@ -1,18 +1,18 @@
-use std::fs;
-use std::io;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use gix::ObjectId;
 use gix::bstr::BStr;
 use gix::refs::Target;
 use gix::refs::transaction::{PreviousValue, RefEdit};
+use precision_no_follow::{LookError, Reader};
 use precision_version_control::{VersionControlError, WrittenCheckpoint};
 
 use super::differences::managed_files;
 use super::flush::sync_files;
 #[cfg(feature = "fault-injection")]
 use crate::constants::CHECKPOINT_REF_MOVED_BEFORE_FLUSH;
-use crate::constants::POST_COMMIT_HOOK;
+use crate::constants::{POST_COMMIT_HOOK, PROJECT_DIRECTORY};
 use crate::repository::GixVersionControl;
 
 impl GixVersionControl {
@@ -110,14 +110,13 @@ impl GixVersionControl {
         index.remove_tree();
         index.remove_entries(|_, path, _| {
             let path = path.to_string();
-            blobs.contains_key(&path) || path.starts_with("precision/")
+            // The entry of the directory itself is a link a clone brought, which its files replace.
+            blobs.contains_key(&path) || path == PROJECT_DIRECTORY || path.starts_with("precision/")
         });
+        let mut reader = Reader::new(&self.root);
         for (relative, id) in &blobs {
-            let absolute = relative
-                .split('/')
-                .fold(self.root.clone(), |path, component| path.join(component));
             index.dangerously_push_entry(
-                Self::stat_of_file_holding(repo, &absolute, *id)?,
+                Self::stat_of_file_holding(repo, &mut reader, &self.root, relative, *id)?,
                 *id,
                 gix::index::entry::Flags::empty(),
                 gix::index::entry::Mode::FILE,
@@ -136,21 +135,26 @@ impl GixVersionControl {
     /// The times of the disk file when it holds the blob `id`, empty times when it holds anything else or is missing.
     fn stat_of_file_holding(
         repo: &gix::Repository,
-        absolute: &Path,
+        reader: &mut Reader,
+        root: &Path,
+        relative: &str,
         id: ObjectId,
     ) -> Result<gix::index::entry::Stat, VersionControlError> {
-        let bytes = match fs::read(absolute) {
-            Ok(bytes) => bytes,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                return Ok(gix::index::entry::Stat::default());
-            }
-            Err(source) => {
-                return Err(VersionControlError::Io {
-                    path: absolute.to_path_buf(),
-                    source,
-                });
-            }
+        let absolute = &relative
+            .split('/')
+            .fold(root.to_path_buf(), |path, component| path.join(component));
+        // A link holds no version of the file, and the branch has moved already: git reads it as modified.
+        let mut file = match reader.open(relative) {
+            Ok(Some(file)) => file,
+            Ok(None) | Err(LookError::Linked(_)) => return Ok(gix::index::entry::Stat::default()),
+            Err(error) => return Err(error.into()),
         };
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes)
+            .map_err(|source| VersionControlError::Io {
+                path: absolute.clone(),
+                source,
+            })?;
         let held = gix::objs::compute_hash(repo.object_hash(), gix::objs::Kind::Blob, &bytes)
             .map_err(|error| VersionControlError::git("hash a file", error))?;
         if held != id {
@@ -159,7 +163,7 @@ impl GixVersionControl {
         let metadata =
             gix::index::fs::Metadata::from_path_no_follow(absolute).map_err(|source| {
                 VersionControlError::Io {
-                    path: absolute.to_path_buf(),
+                    path: absolute.clone(),
                     source,
                 }
             })?;

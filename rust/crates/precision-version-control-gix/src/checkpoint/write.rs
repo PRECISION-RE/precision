@@ -1,10 +1,12 @@
 use std::fs;
+use std::io::{self, BufReader, Read};
 use std::path::PathBuf;
 
 use std::collections::BTreeSet;
 
 use gix::ObjectId;
 use gix::objs::tree::EntryKind;
+use precision_no_follow::Reader;
 use precision_version_control::{
     CheckpointFile, CheckpointRequest, PrecisionTrailers, RevisionId, VersionControlError,
     WrittenCheckpoint,
@@ -61,10 +63,10 @@ impl GixVersionControl {
             .map(|parent| Self::tree_of(&repo, parent))
             .transpose()?;
         Self::check_paths(request.files())?;
-        let managed = project_files::collect_managed(&self.root);
+        let managed = project_files::collect_managed(&self.root)?;
 
         self.run_hook(&repo, PRE_COMMIT_HOOK, &[])?;
-        let tree = Self::write_tree(&repo, base_tree, request.files(), &managed)?;
+        let tree = self.write_tree(&repo, base_tree, request.files(), &managed)?;
         let message = self.checked_message(&repo, &PrecisionTrailers::message_of(request))?;
         let signature = Self::signature(&repo, request)?;
         // The commit is built, signed when the configuration asks for it, and only then written: writing it unsigned
@@ -106,6 +108,7 @@ impl GixVersionControl {
     /// Writes the blobs of `files` and of the `managed` files read from the disk, and the trees above them,
     /// replacing the project tree and the managed files of the base tree, and returns the new root tree.
     fn write_tree(
+        &self,
         repo: &gix::Repository,
         base_tree: Option<ObjectId>,
         files: &[CheckpointFile],
@@ -126,11 +129,10 @@ impl GixVersionControl {
                 .upsert(file.path(), EntryKind::Blob, blob)
                 .map_err(|error| VersionControlError::git("add a file to the tree", error))?;
         }
+        // A hook has run since the files were listed: each one is looked at again as it is read.
+        let mut reader = Reader::new(&self.root);
         for file in managed {
-            let bytes = fs::read(&file.absolute).map_err(|source| VersionControlError::Io {
-                path: file.absolute.clone(),
-                source,
-            })?;
+            let bytes = read_managed(&mut reader, file)?;
             let blob = repo
                 .write_blob(&bytes)
                 .map_err(|error| VersionControlError::git("write a blob", error))?;
@@ -210,6 +212,25 @@ impl GixVersionControl {
         RevisionId::new(id.to_hex().to_string())
             .map_err(|error| VersionControlError::git("name a revision", error))
     }
+}
+
+/// The bytes of a file the checkpoint puts in its commit, read without following a link.
+pub(crate) fn read_managed(
+    reader: &mut Reader,
+    file: &ProjectFile,
+) -> Result<Vec<u8>, VersionControlError> {
+    let failed = |source| VersionControlError::Io {
+        path: file.absolute.clone(),
+        source,
+    };
+    let opened = reader
+        .open(&file.relative)?
+        .ok_or_else(|| failed(io::ErrorKind::NotFound.into()))?;
+    let mut bytes = Vec::new();
+    BufReader::new(opened)
+        .read_to_end(&mut bytes)
+        .map_err(failed)?;
+    Ok(bytes)
 }
 
 /// HEAD names a branch that has no commit to resolve to.

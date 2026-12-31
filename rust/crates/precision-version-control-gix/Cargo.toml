@@ -18,6 +18,7 @@ fault-injection = ["dep:precision-cut-points"]
 gix.workspace = true
 precision-attribution.workspace = true
 precision-cut-points = { workspace = true, optional = true }
+precision-no-follow.workspace = true
 precision-version-control.workspace = true
 thiserror.workspace = true
 

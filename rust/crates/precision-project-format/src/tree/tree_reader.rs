@@ -1,10 +1,12 @@
+use std::ffi::OsStr;
 use std::fs;
 use std::io;
 use std::path::Path;
 
+use precision_no_follow::{Folder, LookError};
 use precision_resource_bounds::ResourceBounds;
 
-use super::bounded_read::read_bounded;
+use super::bounded_read::read_opened;
 use super::error::{ReadError, RejectionReason, TreeError};
 use super::rejected_file::RejectedFile;
 use super::tree_files::TreeFiles;
@@ -49,13 +51,32 @@ impl<'a> TreeReader<'a> {
     /// Reads the manifest and canonical entity/review files under `root`.
     ///
     /// Each refused file retains its typed reason while other files import.
-    /// Symbolic links are not followed; the tree is read-only.
+    /// Links are not followed: every file is read through the folders above it, each held while it is read.
+    /// The tree is read-only.
     ///
     /// # Errors
     ///
     /// [`TreeError`] when the manifest is missing or refused, or a directory cannot be listed.
+    /// [`TreeError::Linked`] when the project directory or its manifest is a link.
     pub fn read(self, root: &Path) -> Result<TreeImport, TreeError> {
-        let project = root.join(PROJECT_DIRECTORY);
+        let directory = root.join(PROJECT_DIRECTORY);
+        let missing = || TreeError::MissingManifest {
+            path: directory.join(MANIFEST_FILE_NAME),
+        };
+        let top = match Folder::root(root) {
+            Ok(top) => top,
+            Err(source) if source.kind() == io::ErrorKind::NotFound => return Err(missing()),
+            Err(source) => {
+                return Err(TreeError::Directory {
+                    path: root.to_path_buf(),
+                    source,
+                });
+            }
+        };
+        let project = top
+            .folder(OsStr::new(PROJECT_DIRECTORY))
+            .map_err(|error| Self::not_listed(&directory, error))?
+            .ok_or_else(missing)?;
         let manifest = self.read_manifest(&project)?;
         let mut files = TreeFiles::default();
         for (group, remaining_depth) in [
@@ -64,11 +85,16 @@ impl<'a> TreeReader<'a> {
             (CONFLICTS_DIRECTORY, CONFLICT_TREE_DEPTH),
             (EVIDENCE_DIRECTORY, EVIDENCE_TREE_DEPTH),
         ] {
-            let directory = project.join(group);
+            let directory = project.path().join(group);
             let relative = format!("{PROJECT_DIRECTORY}{PATH_SEPARATOR}{group}");
             match fs::symlink_metadata(&directory) {
                 Ok(metadata) if metadata.is_dir() => {
-                    self.walk(&directory, &relative, remaining_depth, &mut files)?;
+                    if let Some(folder) = project
+                        .folder(OsStr::new(group))
+                        .map_err(|error| Self::not_listed(&directory, error))?
+                    {
+                        self.walk(&folder, &relative, remaining_depth, &mut files)?;
+                    }
                 }
                 Ok(_) => files.rejected.push(RejectedFile::new(
                     relative,
@@ -96,14 +122,41 @@ impl<'a> TreeReader<'a> {
             .build())
     }
 
-    fn read_manifest(self, project: &Path) -> Result<ProjectManifest, TreeError> {
-        let path = project.join(MANIFEST_FILE_NAME);
-        let bytes = match read_bounded(&path, self.bounds) {
-            Ok(bytes) => bytes,
-            Err(ReadError::Io(source)) if source.kind() == io::ErrorKind::NotFound => {
-                return Err(TreeError::MissingManifest { path });
+    /// The failure of a folder that was not opened.
+    fn not_listed(path: &Path, error: LookError) -> TreeError {
+        match error {
+            LookError::Linked(refused) => TreeError::Linked(refused),
+            LookError::Io { source, .. } => TreeError::Directory {
+                path: path.to_path_buf(),
+                source,
+            },
+        }
+    }
+
+    /// The bytes of the file `name` of the held folder `folder`.
+    fn read_held(self, folder: &Folder, name: &OsStr) -> Result<Vec<u8>, ReadError> {
+        match folder.file(name) {
+            Ok(Some(file)) => read_opened(&file, self.bounds),
+            Ok(None) => Err(ReadError::Io(io::ErrorKind::NotFound.into())),
+            Err(error) => Err(ReadError::Io(error.into())),
+        }
+    }
+
+    fn read_manifest(self, project: &Folder) -> Result<ProjectManifest, TreeError> {
+        let path = project.path().join(MANIFEST_FILE_NAME);
+        let bytes = match project.file(OsStr::new(MANIFEST_FILE_NAME)) {
+            Ok(Some(file)) => match read_opened(&file, self.bounds) {
+                Ok(bytes) => bytes,
+                Err(source) => return Err(TreeError::ManifestRead { path, source }),
+            },
+            Ok(None) => return Err(TreeError::MissingManifest { path }),
+            Err(LookError::Linked(refused)) => return Err(TreeError::Linked(refused)),
+            Err(LookError::Io { source, .. }) => {
+                return Err(TreeError::ManifestRead {
+                    path,
+                    source: ReadError::Io(source),
+                });
             }
-            Err(source) => return Err(TreeError::ManifestRead { path, source }),
         };
         ProjectManifest::parse_for_version(
             &bytes,
@@ -117,11 +170,12 @@ impl<'a> TreeReader<'a> {
     /// Visits one canonical record directory at its grammar-defined remaining depth.
     fn walk(
         self,
-        directory: &Path,
+        folder: &Folder,
         relative: &str,
         remaining_depth: usize,
         files: &mut TreeFiles,
     ) -> Result<(), TreeError> {
+        let directory = folder.path();
         let listing = fs::read_dir(directory).map_err(|source| TreeError::Directory {
             path: directory.to_path_buf(),
             source,
@@ -136,23 +190,34 @@ impl<'a> TreeReader<'a> {
                 path: directory.to_path_buf(),
                 source,
             })?;
-            names.push((entry.file_name().to_string_lossy().into_owned(), kind));
+            let file_name = entry.file_name();
+            names.push((file_name.to_string_lossy().into_owned(), file_name, kind));
         }
         names.sort_by(|left, right| left.0.cmp(&right.0));
-        for (name, kind) in names {
+        for (name, file_name, kind) in names {
             let child_relative = format!("{relative}{PATH_SEPARATOR}{name}");
-            let child = directory.join(&name);
             if kind.is_symlink() {
                 files.rejected.push(RejectedFile::new(
                     child_relative,
                     RejectionReason::NotARegularFile,
                 ));
-            } else if kind.is_dir() && MergeReviewPath::is_directory(&child_relative) {
-                self.walk(&child, &child_relative, MERGE_REVIEW_TREE_DEPTH, files)?;
-            } else if kind.is_dir() && remaining_depth > 1 {
-                self.walk(&child, &child_relative, remaining_depth - 1, files)?;
+            } else if kind.is_dir()
+                && (MergeReviewPath::is_directory(&child_relative) || remaining_depth > 1)
+            {
+                let depth = if MergeReviewPath::is_directory(&child_relative) {
+                    MERGE_REVIEW_TREE_DEPTH
+                } else {
+                    remaining_depth - 1
+                };
+                let child = directory.join(&file_name);
+                if let Some(child) = folder
+                    .folder(&file_name)
+                    .map_err(|error| Self::not_listed(&child, error))?
+                {
+                    self.walk(&child, &child_relative, depth, files)?;
+                }
             } else if kind.is_file() && remaining_depth == 1 {
-                self.read_file(&child, child_relative, files);
+                self.read_file(folder, &file_name, child_relative, files);
             } else {
                 files.rejected.push(RejectedFile::new(
                     child_relative.clone(),
@@ -177,7 +242,7 @@ impl<'a> TreeReader<'a> {
         Ok(())
     }
 
-    fn read_file(self, path: &Path, relative: String, files: &mut TreeFiles) {
+    fn read_file(self, folder: &Folder, name: &OsStr, relative: String, files: &mut TreeFiles) {
         let classified = match ProjectFile::classify(&relative) {
             Ok(file) => file,
             Err(error) => {
@@ -193,7 +258,7 @@ impl<'a> TreeReader<'a> {
                 return;
             }
         };
-        let bytes = match read_bounded(path, self.bounds) {
+        let bytes = match self.read_held(folder, name) {
             Ok(bytes) => bytes,
             Err(error) => {
                 files

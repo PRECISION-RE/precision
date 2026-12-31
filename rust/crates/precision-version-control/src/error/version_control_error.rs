@@ -2,6 +2,7 @@ use std::error::Error;
 use std::io;
 use std::path::PathBuf;
 
+use precision_no_follow::{LinkRefused, LookError};
 use thiserror::Error;
 
 use crate::checkpoint::JournalSpanError;
@@ -23,6 +24,9 @@ pub enum VersionControlError {
         /// The directory.
         path: PathBuf,
     },
+    /// A file the version control reads or writes is reached through a link.
+    #[error("a file of the repository is not reached through a link")]
+    Linked(#[source] LinkRefused),
     /// No identity is given or configured to write the commit under.
     #[error("no identity is configured to write the commit under")]
     NoIdentity,
@@ -184,6 +188,16 @@ pub enum VersionControlError {
         #[source]
         source: Box<dyn Error + Send + Sync>,
     },
+}
+
+/// A look at a file of the repository that found a link, or that the system did not let through.
+impl From<LookError> for VersionControlError {
+    fn from(error: LookError) -> Self {
+        match error {
+            LookError::Linked(refused) => Self::Linked(refused),
+            LookError::Io { path, source } => Self::Io { path, source },
+        }
+    }
 }
 
 impl VersionControlError {

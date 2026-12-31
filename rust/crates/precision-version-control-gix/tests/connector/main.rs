@@ -21,6 +21,8 @@ mod merge_driver_registration;
 #[cfg(test)]
 mod operation_state;
 #[cfg(test)]
+mod received;
+#[cfg(test)]
 mod setup;
 #[cfg(test)]
 mod status_and_history;

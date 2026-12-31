@@ -1,11 +1,13 @@
 use std::collections::BTreeMap;
-use std::fs;
+use std::path::Path;
 
 use gix::ObjectId;
 use gix::objs::Kind;
+use precision_no_follow::Reader;
 use precision_version_control::VersionControlError;
 
 use super::project_files::ProjectFile;
+use super::write::read_managed;
 use crate::constants::{ATTRIBUTES_FILE, IGNORE_FILE, PROJECT_DIRECTORY};
 
 /// The managed files of a tree with their blobs: the project tree and the two files that carry the setup.
@@ -60,14 +62,13 @@ fn flatten(
 /// The blob id each of `files` has, read from the disk.
 pub(crate) fn working_blobs(
     repo: &gix::Repository,
+    root: &Path,
     files: &[ProjectFile],
 ) -> Result<BTreeMap<String, ObjectId>, VersionControlError> {
     let mut blobs = BTreeMap::new();
+    let mut reader = Reader::new(root);
     for file in files {
-        let bytes = fs::read(&file.absolute).map_err(|source| VersionControlError::Io {
-            path: file.absolute.clone(),
-            source,
-        })?;
+        let bytes = read_managed(&mut reader, file)?;
         let id = gix::objs::compute_hash(repo.object_hash(), Kind::Blob, &bytes)
             .map_err(|error| VersionControlError::git("hash a file", error))?;
         blobs.insert(file.relative.clone(), id);

@@ -11,6 +11,7 @@ use precision_clock::Clock;
 use precision_journal::{
     AppendOutcome, Journal, JournalError, OpeningCheckpoint, PreparedFamilyIsolation, RevisionName,
 };
+use precision_no_follow::LookError;
 use precision_project_format::constants::{MANIFEST_FILE_NAME, PROJECT_DIRECTORY};
 use precision_project_format::{
     FileChange, FileChangeError, HeldFileWait, ProjectManifest, TreeReader, change_file_over,
@@ -18,6 +19,7 @@ use precision_project_format::{
 use precision_store::{OpenError, Store};
 use precision_version_control::{Capability, RevisionId, VersionControl};
 
+use super::received::refuse_linked_tree;
 use crate::constants::{EXTERNAL_CLIENT, LOCAL_STATE_DIRECTORY, STORE_FILE_NAME};
 use crate::error::ProjectError;
 use crate::open::{
@@ -325,6 +327,8 @@ impl<S: Store, V: VersionControl> Project<S, V> {
         if super::projection_entry::projection_entry()?.is_break() {
             return Ok(ControlFlow::Break(()));
         }
+        // Refused at its opening, before anything of the tree is read or written.
+        refuse_linked_tree(root)?;
         let ControlFlow::Continue((journal, opening)) = Journal::prepare_open_with_checkpoint(
             store,
             root,
@@ -570,7 +574,8 @@ impl<S: Store, V: VersionControl> Project<S, V> {
         options: &OpenOptions,
         journal: &Journal<S>,
     ) -> Result<bool, ProjectError> {
-        let path = Self::manifest_path(root);
+        let path = precision_no_follow::hold(root, Self::manifest_relative())
+            .map_err(Self::look_failure)?;
         // A crash between moving the manifest aside and publishing its replacement leaves
         // its name vacant. Only replay knows which of the versions it may restore or replace.
         if path.is_file() || journal.has_pending_manifest()? {
@@ -582,6 +587,9 @@ impl<S: Store, V: VersionControl> Project<S, V> {
             });
         }
         let bytes = ProjectManifest::builder().build().to_bytes()?;
+        drop(path);
+        let path = precision_no_follow::hold_for_writing(root, Self::manifest_relative())
+            .map_err(Self::look_failure)?;
         // A manifest that appears meanwhile, or whose state cannot be read, is never written over.
         let change = change_file_over(
             &path,
@@ -591,7 +599,7 @@ impl<S: Store, V: VersionControl> Project<S, V> {
             |found| found.is_none(),
         )
         .map_err(|failure| ProjectError::Io {
-            path,
+            path: path.to_path_buf(),
             source: match failure {
                 FileChangeError::Change(source) => source,
                 FileChangeError::Read(source) => io::Error::other(source),
@@ -600,8 +608,15 @@ impl<S: Store, V: VersionControl> Project<S, V> {
         Ok(change == FileChange::Made)
     }
 
-    pub(super) fn manifest_path(root: &Path) -> PathBuf {
-        root.join(PROJECT_DIRECTORY).join(MANIFEST_FILE_NAME)
+    fn manifest_relative() -> PathBuf {
+        Path::new(PROJECT_DIRECTORY).join(MANIFEST_FILE_NAME)
+    }
+
+    fn look_failure(error: LookError) -> ProjectError {
+        match error {
+            LookError::Linked(refused) => ProjectError::Linked(refused),
+            LookError::Io { path, source } => ProjectError::Io { path, source },
+        }
     }
 
     /// Recovers the journal, finishes or drops a half-done checkpoint, and imports what changed outside.
