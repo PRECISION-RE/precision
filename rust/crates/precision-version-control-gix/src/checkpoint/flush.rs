@@ -13,11 +13,25 @@ pub(crate) fn sync_file(path: &Path) -> io::Result<()> {
     fs::File::open(path)?.sync_all()
 }
 
-/// Flushes the file at `path` to the disk; Windows needs write access for the flush, which the objects git
-/// writes there allow, since only Unix gets them read-only.
+/// Flushes the file at `path` to the disk; Windows needs write access for the flush.
+/// git leaves the objects it writes read-only, and a checkpoint can name one: the attribute is lifted for the flush.
 #[cfg(not(unix))]
 pub(crate) fn sync_file(path: &Path) -> io::Result<()> {
-    OpenOptions::new().write(true).open(path)?.sync_all()
+    let flush = || OpenOptions::new().write(true).open(path)?.sync_all();
+    let found = fs::metadata(path)?.permissions();
+    if !found.readonly() {
+        return flush();
+    }
+    let mut writable = found.clone();
+    #[expect(
+        clippy::permissions_set_readonly_false,
+        reason = "the attribute of Windows, put back after the flush"
+    )]
+    writable.set_readonly(false);
+    fs::set_permissions(path, writable)?;
+    let flushed = flush();
+    fs::set_permissions(path, found)?;
+    flushed
 }
 
 /// Flushes the entries of the directory at `path` to the disk where the operating system lets a program do so.
@@ -73,5 +87,20 @@ mod tests {
         fs::write(&file, "content").unwrap();
         sync_file(&file).unwrap();
         sync_files(&[file, directory.path().join("absent")]).unwrap();
+    }
+
+    #[test]
+    fn a_read_only_object_is_flushed_and_stays_read_only() {
+        let directory = tempfile::tempdir().unwrap();
+        let file = directory.path().join("object");
+        fs::write(&file, "content").unwrap();
+        let mut read_only = fs::metadata(&file).unwrap().permissions();
+        read_only.set_readonly(true);
+        fs::set_permissions(&file, read_only).unwrap();
+
+        sync_files(std::slice::from_ref(&file)).unwrap();
+
+        assert!(fs::metadata(&file).unwrap().permissions().readonly());
+        assert_eq!(fs::read_to_string(&file).unwrap(), "content");
     }
 }
