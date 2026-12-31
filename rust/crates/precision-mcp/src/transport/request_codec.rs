@@ -56,6 +56,7 @@ impl Decoder for RequestCodec {
 #[cfg(test)]
 mod tests {
     use bytes::BytesMut;
+    use rmcp::model::{JsonRpcMessage, NumberOrString};
     use tokio_util::codec::Decoder;
 
     use super::RequestCodec;
@@ -106,6 +107,21 @@ mod tests {
     }
 
     #[test]
+    fn a_request_whose_parameters_have_a_wrong_shape_is_still_a_request() {
+        let mut bytes = BytesMut::from(
+            &b"{\"jsonrpc\":\"2.0\",\"id\":13,\"method\":\"other\",\"params\":[]}\n"[..],
+        );
+        let mut codec = RequestCodec::new(bytes.len());
+
+        let next = codec.decode(&mut bytes).unwrap().unwrap();
+
+        let JsonRpcMessage::Request(request) = next else {
+            panic!("a request is expected: {next:?}");
+        };
+        assert_eq!(request.id, NumberOrString::Number(13));
+    }
+
+    #[test]
     fn only_a_request_with_a_valid_envelope_can_reach_the_tool_parameter_validator() {
         let mut bytes = BytesMut::new();
         for line in [
@@ -115,7 +131,6 @@ mod tests {
             r#"{"jsonrpc":"2.0","id":{},"method":"tools/call","params":[]}"#,
             r#"{"jsonrpc":"2.0","method":"tools/call","params":[]}"#,
             r#"["2.0",12,"tools/call",[]]"#,
-            r#"{"jsonrpc":"2.0","id":13,"method":"other","params":[]}"#,
             PING,
         ] {
             bytes.extend_from_slice(line.as_bytes());

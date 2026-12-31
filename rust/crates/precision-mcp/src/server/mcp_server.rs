@@ -8,9 +8,11 @@ use precision_transport::LocalTransport;
 use rmcp::ErrorData as McpError;
 use rmcp::ServerHandler;
 use rmcp::model::{
-    CallToolRequestParams, CallToolResponse, CancelTaskParams, GetTaskParams, GetTaskResult,
-    Implementation, ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig,
-    Tool,
+    CallToolRequestMethod, CallToolRequestParams, CallToolResponse, CancelTaskMethod,
+    CancelTaskParams, ConstString, CustomRequest, CustomResult, DiscoverRequestMethod, ErrorCode,
+    GetTaskMethod, GetTaskParams, GetTaskResult, Implementation, InitializeResultMethod,
+    ListToolsRequestMethod, ListToolsResult, PaginatedRequestParams, PingRequestMethod,
+    ServerCapabilities, ServerConfig, Tool,
 };
 use rmcp::service::{MaybeSendFuture, RequestContext, RoleServer};
 use serde_json::Value;
@@ -21,6 +23,17 @@ use super::session_tasks::SessionTasks;
 use crate::attribution::AttributionMeta;
 use crate::catalog::{CatalogTool, ToolCatalog};
 use crate::constants::{SERVER_INSTRUCTIONS, SERVER_NAME};
+
+/// The methods the server answers: a request for one of them that reaches it undecoded has wrong parameters.
+const ANSWERED_METHODS: &[&str] = &[
+    <CallToolRequestMethod as ConstString>::VALUE,
+    <CancelTaskMethod as ConstString>::VALUE,
+    <DiscoverRequestMethod as ConstString>::VALUE,
+    <GetTaskMethod as ConstString>::VALUE,
+    <InitializeResultMethod as ConstString>::VALUE,
+    <ListToolsRequestMethod as ConstString>::VALUE,
+    <PingRequestMethod as ConstString>::VALUE,
+];
 
 /// The MCP server of the daemon.
 ///
@@ -156,6 +169,20 @@ impl ServerHandler for McpServer {
         _context: RequestContext<RoleServer>,
     ) -> impl Future<Output = Result<(), McpError>> + MaybeSendFuture + '_ {
         std::future::ready(self.session.cancel(&request.task_id).map(|_snapshot| ()))
+    }
+
+    fn on_custom_request(
+        &self,
+        request: CustomRequest,
+        _context: RequestContext<RoleServer>,
+    ) -> impl Future<Output = Result<CustomResult, McpError>> + MaybeSendFuture + '_ {
+        let method = request.method;
+        let refusal = if ANSWERED_METHODS.contains(&method.as_str()) {
+            McpError::invalid_params(format!("invalid parameters for {method}"), None)
+        } else {
+            McpError::new(ErrorCode::METHOD_NOT_FOUND, method, None)
+        };
+        std::future::ready(Err(refusal))
     }
 
     fn get_info(&self) -> ServerConfig {

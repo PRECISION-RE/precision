@@ -287,6 +287,16 @@ impl Harness {
         }
     }
 
+    /// Another server over the API of the harness, for a test that writes its own lines to it.
+    pub(crate) fn another_server(&self) -> McpServer {
+        McpServer::builder()
+            .catalog(catalog())
+            .transport(LocalTransport::in_process(self.api.service()))
+            .defaults(human("mcp", "alice"))
+            .version("0.0.0")
+            .build()
+    }
+
     /// Complete original task result from the actual MCP task lifecycle.
     pub(crate) async fn completed_task(&self, task_id: String) -> JsonObject {
         tokio::time::timeout(std::time::Duration::from_secs(10), async {

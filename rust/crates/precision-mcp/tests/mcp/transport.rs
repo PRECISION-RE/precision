@@ -1,14 +1,17 @@
 //! SDK framing retains partial reads and keeps output independent of the input budget.
 
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 use precision_mcp::{McpTransport, McpTransportError};
 use precision_resource_bounds::ResourceBounds;
-use rmcp::RoleServer;
 use rmcp::service::TxJsonRpcMessage;
 use rmcp::transport::Transport;
-use serde_json::json;
+use rmcp::{RoleServer, ServiceExt};
+use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+use crate::support::Harness;
 
 const PING: &[u8] = b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}\n";
 
@@ -116,4 +119,90 @@ async fn output_failures_retain_the_sdk_and_io_source_chain() {
         panic!("the output failure must retain its I/O cause");
     };
     assert_eq!(io.kind(), std::io::ErrorKind::BrokenPipe);
+}
+
+/// JSON-RPC code of a request whose parameters have a wrong shape.
+const INVALID_PARAMS: i64 = -32602;
+
+/// JSON-RPC code of a method the server does not have.
+const METHOD_NOT_FOUND: i64 = -32601;
+
+#[tokio::test]
+async fn a_request_of_a_wrong_shape_gets_its_reply() {
+    let harness = Harness::new().await;
+    let (server_side, client_side) = tokio::io::duplex(1 << 16);
+    let (reader, writer) = tokio::io::split(server_side);
+    let transport = McpTransport::builder()
+        .read(reader)
+        .write(writer)
+        .bounds(&ResourceBounds::default())
+        .build();
+    let server = harness.another_server();
+    tokio::spawn(async move {
+        let running = server.serve(transport).await.unwrap();
+        running.waiting().await.unwrap();
+    });
+    let (replies, mut requests) = tokio::io::split(client_side);
+    let mut replies = BufReader::new(replies).lines();
+    let initialize = json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{
+        "protocolVersion":"2025-11-25",
+        "capabilities":{"extensions":{"io.modelcontextprotocol/tasks":{}}},
+        "clientInfo":{"name":"raw","version":"0"},
+    }});
+    requests
+        .write_all(format!("{initialize}\n").as_bytes())
+        .await
+        .unwrap();
+    let ready = json!({"jsonrpc":"2.0","method":"notifications/initialized"});
+    requests
+        .write_all(format!("{ready}\n").as_bytes())
+        .await
+        .unwrap();
+    let asked = [
+        (3, r#""method":"tasks/get","params":[]"#, INVALID_PARAMS),
+        (4, r#""method":"tools/list","params":[]"#, INVALID_PARAMS),
+        (
+            5,
+            r#""method":"tasks/get","params":{"taskId":5}"#,
+            INVALID_PARAMS,
+        ),
+        (
+            6,
+            r#""method":"tasks/cancel","params":"all""#,
+            INVALID_PARAMS,
+        ),
+        (7, r#""method":"tasks/get""#, INVALID_PARAMS),
+        (
+            8,
+            r#""method":"nothing/here","params":[]"#,
+            METHOD_NOT_FOUND,
+        ),
+        (9, r#""method":"tools/call","params":[]"#, INVALID_PARAMS),
+    ];
+    for (id, request, _) in asked {
+        requests
+            .write_all(format!("{{\"jsonrpc\":\"2.0\",\"id\":{id},{request}}}\n").as_bytes())
+            .await
+            .unwrap();
+    }
+
+    let mut codes = BTreeMap::new();
+    while codes.len() < asked.len() {
+        let line = tokio::time::timeout(Duration::from_secs(5), replies.next_line())
+            .await
+            .unwrap_or_else(|_| panic!("requests without a reply, answered: {codes:?}"))
+            .unwrap()
+            .unwrap();
+        let reply: Value = serde_json::from_str(&line).unwrap();
+        if reply["id"] != json!(1) {
+            codes.insert(
+                reply["id"].as_i64().unwrap(),
+                reply["error"]["code"].clone(),
+            );
+        }
+    }
+
+    for (id, request, code) in asked {
+        assert_eq!(codes[&id], json!(code), "{request}");
+    }
 }
