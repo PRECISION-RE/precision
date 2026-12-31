@@ -1,10 +1,12 @@
 use std::ops::ControlFlow;
 
 use crate::cache::{CacheError, CacheKey, CacheWriteOutcome};
-use crate::constants::{CACHE_RESULTS_TABLE, CACHE_SCAN_PAGE_SIZE, CACHE_STAMPS_TABLE};
+use crate::constants::{
+    CACHE_RESULTS_TABLE, CACHE_SCAN_PAGE_SIZE, CACHE_STAMPS_TABLE, DAMAGED_STAMP_DOMAIN,
+};
 use crate::{Journal, JournalError, Sequence};
 use precision_binary_model::{InputIdentity, InputIdentityHasher};
-use precision_project_format::{decode_record, encode_record};
+use precision_project_format::{RecordError, decode_record, encode_record};
 use precision_resource_bounds::{ResourceBound, ResourceBounds};
 use precision_store::{Store, StoreRead, StoreWriter};
 use serde::{Deserialize, Serialize};
@@ -43,6 +45,45 @@ impl CacheRowStamp {
     }
 }
 
+/// What the stamp table holds for one namespace.
+struct StampRow {
+    /// Identity a refusal names and a discard matches.
+    publication: InputIdentity,
+    /// Bytes of the stored record.
+    length: usize,
+    /// The stamp, or why the stored bytes are none.
+    stamp: Result<CacheRowStamp, RecordError>,
+}
+
+impl StampRow {
+    fn read(namespace: &[u8], bytes: &[u8]) -> Self {
+        let stamp = decode_record::<CacheRowStamp>(bytes);
+        let publication = match &stamp {
+            Ok(stamp) => stamp.identity(namespace),
+            Err(_) => damaged_identity(namespace, bytes),
+        };
+        Self {
+            publication,
+            length: bytes.len(),
+            stamp,
+        }
+    }
+
+    /// Whether a refusal can name this row: an unsealed stamp attests nothing and its row is only a miss.
+    fn refusable(&self) -> bool {
+        !matches!(&self.stamp, Ok(stamp) if stamp.content.is_none())
+    }
+}
+
+/// A stamp that does not decode has no field to name it by, only its namespace and its own bytes.
+fn damaged_identity(namespace: &[u8], bytes: &[u8]) -> InputIdentity {
+    let mut hash = InputIdentityHasher::new();
+    hash.update(DAMAGED_STAMP_DOMAIN);
+    hash.update(InputIdentity::of_content(namespace).digest());
+    hash.update(bytes);
+    hash.finish()
+}
+
 /// Bytes and write order verified against the stamp in the same store view.
 pub(super) struct CachedRow<'a> {
     pub(super) publication: InputIdentity,
@@ -55,6 +96,7 @@ pub(super) struct CachedRow<'a> {
 struct Answering {
     namespace: Vec<u8>,
     stamp: CacheRowStamp,
+    stamp_bytes: usize,
 }
 
 /// A stored row that may stay in the cache, with the bytes it occupies.
@@ -69,7 +111,7 @@ impl<S: Store> Journal<S> {
     /// A nested source stop returns `ControlFlow::Break` without a payload.
     ///
     /// # Errors
-    /// Store failures, malformed stamps, catalogue reads and configured storage refusals.
+    /// Store failures, a damaged stamp beside its payload, catalogue reads and configured storage refusals.
     pub fn cached_result(
         &self,
         key: &CacheKey,
@@ -90,14 +132,19 @@ impl<S: Store> Journal<S> {
         let ControlFlow::Continue(answering) = self.answering_stamp(&reader, key)? else {
             return Ok(ControlFlow::Break(()));
         };
-        let Some(Answering { namespace, stamp }) = answering else {
+        let Some(Answering {
+            namespace,
+            stamp,
+            stamp_bytes,
+        }) = answering
+        else {
             return Ok(ControlFlow::Continue(None));
         };
         let result = inspect_cached_report(&reader, &namespace, |payload| {
             self.bounds
                 .check(
                     ResourceBound::DerivedCacheSize,
-                    stored_row_size(&namespace, payload.len(), &stamp)?,
+                    stored_row_size(&namespace, payload.len(), stamp_bytes)?,
                 )
                 .map_err(CacheError::from)?;
             let content = InputIdentity::of_content(payload);
@@ -122,7 +169,7 @@ impl<S: Store> Journal<S> {
     /// Place in the write order of the row that answers `key`, read from its stamp without its payload.
     ///
     /// # Errors
-    /// Store failures, malformed stamps and catalogue reads.
+    /// Store failures, a damaged stamp beside its payload and catalogue reads.
     pub(crate) fn cached_order(
         &self,
         key: &CacheKey,
@@ -156,19 +203,57 @@ impl<S: Store> Journal<S> {
             return Ok(ControlFlow::Continue(None));
         }
         let namespace = namespace_key(key)?;
-        let stamp = read_stamp(reader, &namespace)?.filter(|stamp| stamp.answers(key));
-        Ok(ControlFlow::Continue(
-            stamp.map(|stamp| Answering { namespace, stamp }),
-        ))
+        let Some(row) = read_stamp(reader, &namespace)? else {
+            return Ok(ControlFlow::Continue(None));
+        };
+        match row.stamp {
+            Ok(stamp) => Ok(ControlFlow::Continue(stamp.answers(key).then_some(
+                Answering {
+                    namespace,
+                    stamp,
+                    stamp_bytes: row.length,
+                },
+            ))),
+            Err(source) => {
+                let Some(content) = inspect_cached_report(reader, &namespace, |payload| {
+                    self.bounds.check(
+                        ResourceBound::DerivedCacheSize,
+                        stored_row_size(&namespace, payload.len(), row.length)?,
+                    )?;
+                    Ok::<_, CacheError>(InputIdentity::of_content(payload))
+                })?
+                .transpose()?
+                else {
+                    // Without a payload there is nothing to refuse.
+                    return Ok(ControlFlow::Continue(None));
+                };
+                let publication = row.publication;
+                tracing::warn!(
+                    %publication,
+                    %content,
+                    error = &source as &(dyn std::error::Error + 'static),
+                    "the stamp of a stored report does not decode"
+                );
+                Err(CacheError::DamagedStamp {
+                    publication,
+                    content,
+                    source,
+                }
+                .into())
+            }
+        }
     }
 
     /// Removes only the regenerable row matching a rejected publication and the bytes actually observed.
+    ///
+    /// A stamp that does not decode is matched by the identity its refusal gave it, over the stored stamp bytes.
+    /// Other rows are not judged, whatever their state.
     ///
     /// The caller must supply both identities from the same refusal. A replacement, eviction or
     /// further change of the payload leaves the store intact and returns `false`.
     ///
     /// # Errors
-    /// Storage, stamp, admission and commit failures. An uncertain commit never reports success.
+    /// Storage, admission and commit failures. An uncertain commit never reports success.
     pub fn discard_cached_result(
         &self,
         publication: InputIdentity,
@@ -185,17 +270,11 @@ impl<S: Store> Journal<S> {
             std::ops::Bound::Unbounded,
             std::ops::Bound::Unbounded,
             &mut |namespace, bytes| {
-                let stamp = match decode_record::<CacheRowStamp>(bytes) {
-                    Ok(stamp) => stamp,
-                    Err(cause) => {
-                        located = Some(Err(CacheError::StampRead(cause)));
-                        return ControlFlow::Break(());
-                    }
-                };
-                if stamp.content.is_none() || stamp.identity(namespace) != publication {
+                let row = StampRow::read(namespace, bytes);
+                if row.publication != publication || !row.refusable() {
                     return ControlFlow::Continue(());
                 }
-                located = Some(stored_row_size(namespace, 0, &stamp).and_then(|bytes| {
+                located = Some(stored_row_size(namespace, 0, row.length).and_then(|bytes| {
                     self.bounds.check(ResourceBound::DerivedCacheSize, bytes)?;
                     Ok(namespace.to_vec())
                 }));
@@ -233,10 +312,11 @@ impl<S: Store> Journal<S> {
     ///
     /// Cache writes create no canonical edit, undo entry, checkpoint or change event.
     /// Rows of another catalogue incarnation are removed; when the cache bounds are full, the oldest rows are evicted.
+    /// A damaged row of another namespace stays among the oldest and counts for the space it takes.
     /// A nested source stop returns `ControlFlow::Break` before commit.
     ///
     /// # Errors
-    /// Store failures, malformed stamps, a payload above the size bound, and uncertain durable commits.
+    /// Store failures, a payload above the size bound, and uncertain durable commits.
     pub fn cache_result(
         &self,
         key: &CacheKey,
@@ -313,7 +393,10 @@ pub(super) fn stage_cache_result(
     }
     let namespace = namespace_key(key)?;
     let content = InputIdentity::of_content(payload);
-    if let Some(existing) = read_stamp(writer, &namespace)?
+    if let Some(StampRow {
+        stamp: Ok(existing),
+        ..
+    }) = read_stamp(writer, &namespace)?
         && existing.answers(key)
         && existing.content == Some(content)
         && inspect_cached_report(writer, &namespace, |current| current == payload)? == Some(true)
@@ -354,15 +437,10 @@ fn inspect_cached_report<T>(
     crate::tables::inspect_value(reader, CACHE_RESULTS_TABLE, namespace, inspect)
 }
 
-fn read_stamp(
-    reader: &impl StoreRead,
-    namespace: &[u8],
-) -> Result<Option<CacheRowStamp>, JournalError> {
+fn read_stamp(reader: &impl StoreRead, namespace: &[u8]) -> Result<Option<StampRow>, JournalError> {
     crate::tables::inspect_value(reader, CACHE_STAMPS_TABLE, namespace, |bytes| {
-        decode_record(bytes).map_err(CacheError::StampRead)
-    })?
-    .transpose()
-    .map_err(JournalError::from)
+        StampRow::read(namespace, bytes)
+    })
 }
 
 fn add_size(current: u64, additional: u64) -> Result<u64, CacheError> {
@@ -378,33 +456,25 @@ fn add_size(current: u64, additional: u64) -> Result<u64, CacheError> {
 fn stored_row_size(
     namespace: &[u8],
     payload_bytes: usize,
-    stamp: &CacheRowStamp,
+    stamp_bytes: usize,
 ) -> Result<u64, CacheError> {
-    let stamp_bytes = encode_record(stamp).map_err(CacheError::StampEncoding)?;
-    [
-        namespace.len(),
-        namespace.len(),
-        stamp_bytes.len(),
-        payload_bytes,
-    ]
-    .into_iter()
-    .try_fold(0, |current, additional| {
-        add_size(current, u64::try_from(additional).unwrap_or(u64::MAX))
-    })
+    [namespace.len(), namespace.len(), stamp_bytes, payload_bytes]
+        .into_iter()
+        .try_fold(0, |current, additional| {
+            add_size(current, u64::try_from(additional).unwrap_or(u64::MAX))
+        })
 }
 
-/// Makes room for the row of `key` and returns its stamp.
+/// Removes the rows of other namespaces that can never answer again.
+/// Returns the highest write order stored and the rows that may stay.
 ///
-/// Rows of another incarnation and rows without payload are removed. The newest other rows are kept while they and
-/// the new row fit the cache bounds; every other row is evicted, logged with its identity and the bound it exceeded.
-fn admit(
+/// A damaged stamp gives no write order and no incarnation.
+/// Its row stays, with the space it takes, as the oldest.
+fn sweep_rows(
     writer: &mut impl StoreWriter,
     namespace: &[u8],
-    payload_bytes: usize,
-    content: InputIdentity,
     key: &CacheKey,
-    bounds: &ResourceBounds,
-) -> Result<CacheRowStamp, JournalError> {
+) -> Result<(Sequence, Vec<Retained>), JournalError> {
     let mut highest_written = Sequence::NONE;
     let mut retained = Vec::new();
     let mut start = Vec::new();
@@ -416,38 +486,68 @@ fn admit(
         start = last.key().to_vec();
         start.push(0);
         for row in page {
-            let other: CacheRowStamp = decode_record(row.value())
-                .map_err(CacheError::StampRead)
-                .map_err(JournalError::from)?;
-            highest_written = highest_written.max(other.written);
+            let other = StampRow::read(row.key(), row.value());
+            if let Ok(stamp) = &other.stamp {
+                highest_written = highest_written.max(stamp.written);
+            }
             if row.key() == namespace {
                 continue;
             }
-            let length = inspect_cached_report(writer, row.key(), <[u8]>::len)?;
-            match length {
-                Some(bytes) if other.incarnation == key.incarnation() => {
-                    retained.push(Retained {
-                        written: other.written,
-                        namespace: row.key().to_vec(),
-                        bytes: stored_row_size(row.key(), bytes, &other)?,
-                    });
+            let Some(payload_bytes) = inspect_cached_report(writer, row.key(), <[u8]>::len)? else {
+                delete_row(writer, row.key())?;
+                continue;
+            };
+            let written = match &other.stamp {
+                Ok(stamp) if stamp.incarnation == key.incarnation() => stamp.written,
+                Ok(_) => {
+                    delete_row(writer, row.key())?;
+                    continue;
                 }
-                _ => delete_row(writer, row.key())?,
-            }
+                Err(source) => {
+                    tracing::warn!(
+                        publication = %other.publication,
+                        error = source as &(dyn std::error::Error + 'static),
+                        "a derived cache row with a damaged stamp is kept among the oldest rows"
+                    );
+                    Sequence::NONE
+                }
+            };
+            retained.push(Retained {
+                written,
+                namespace: row.key().to_vec(),
+                bytes: stored_row_size(row.key(), payload_bytes, other.length)?,
+            });
         }
     }
-    let written = highest_written
-        .next()
-        .ok_or(CacheError::WriteOrderOverflow {
-            current: highest_written.get(),
-        })?;
+    Ok((highest_written, retained))
+}
+
+/// Makes room for the row of `key` and returns its stamp.
+///
+/// Rows of another incarnation and rows without payload are removed.
+/// The newest other rows are kept while they and the new row fit the cache bounds.
+/// Every other row is evicted, logged with its identity and the bound it exceeded.
+fn admit(
+    writer: &mut impl StoreWriter,
+    namespace: &[u8],
+    payload_bytes: usize,
+    content: InputIdentity,
+    key: &CacheKey,
+    bounds: &ResourceBounds,
+) -> Result<CacheRowStamp, JournalError> {
+    let (highest_written, mut retained) = sweep_rows(writer, namespace, key)?;
+    // The last write order is shared rather than refused: a held report must also match the stored content.
+    let written = highest_written.next().unwrap_or(highest_written);
     let stamp = CacheRowStamp {
         content: Some(content),
         incarnation: key.incarnation(),
         witness: key.witness(),
         written,
     };
-    let mut bytes = stored_row_size(namespace, payload_bytes, &stamp)?;
+    let stamp_bytes = encode_record(&stamp)
+        .map_err(CacheError::StampEncoding)?
+        .len();
+    let mut bytes = stored_row_size(namespace, payload_bytes, stamp_bytes)?;
     let mut count = 1;
     bounds
         .check(ResourceBound::DerivedCacheSize, bytes)
@@ -625,10 +725,10 @@ mod tests {
             witness: InputIdentity::of_content(b"witness"),
             written: Sequence::new(1),
         };
-        let stamp_bytes = encode_record(&stamp).unwrap().len() as u64;
+        let stamp_bytes = encode_record(&stamp).unwrap().len();
         assert_eq!(
-            stored_row_size(b"key", 7, &stamp).unwrap(),
-            3 + 3 + stamp_bytes + 7
+            stored_row_size(b"key", 7, stamp_bytes).unwrap(),
+            3 + 3 + u64::try_from(stamp_bytes).unwrap() + 7
         );
         assert!(matches!(
             add_size(u64::MAX, 1),

@@ -32,7 +32,8 @@ impl StoredReportIdentity {
         self.content
     }
 
-    /// Place of the stored row in the write order of the cache, which every write of other bytes advances.
+    /// Place of the stored row in the write order of the cache.
+    /// A write of other bytes advances it while a next order exists; the digest tells the rows of the last one apart.
     #[must_use]
     pub const fn written(&self) -> Sequence {
         self.written

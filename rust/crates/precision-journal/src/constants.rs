@@ -29,6 +29,9 @@ pub const CACHE_RESULTS_TABLE: TableName<'static> =
 pub const CACHE_STAMPS_TABLE: TableName<'static> =
     precision_store::table_name!("derived-cache-stamps");
 
+/// Separates the publication identity of a stamp that does not decode from that of a readable one.
+pub(crate) const DAMAGED_STAMP_DOMAIN: &[u8] = b"damaged-derived-cache-stamp";
+
 /// Small generation-index records inspected per derived-cache maintenance read.
 pub const CACHE_SCAN_PAGE_SIZE: usize = 256;
 

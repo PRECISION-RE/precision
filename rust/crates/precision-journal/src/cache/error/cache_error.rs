@@ -9,9 +9,17 @@ pub enum CacheError {
     /// Row stamp could not be encoded.
     #[error("derived cache row stamp cannot be encoded")]
     StampEncoding(#[source] RecordError),
-    /// Retained row stamp is malformed or noncanonical.
-    #[error("derived cache row stamp cannot be read")]
-    StampRead(#[source] RecordError),
+    /// The stamp of a row is malformed or noncanonical, so it attests nothing about the payload beside it.
+    #[error("stored report {publication} has a damaged stamp beside content {content}")]
+    DamagedStamp {
+        /// The namespace and the stored stamp bytes.
+        publication: InputIdentity,
+        /// The bytes of the payload in the row.
+        content: InputIdentity,
+        /// Why the stamp does not decode, retained for local diagnostics.
+        #[source]
+        source: RecordError,
+    },
     /// The payload bytes differ from the publication identified by the stamp.
     #[error("stored report {publication} has unexpected content {content}")]
     ContentMismatch {

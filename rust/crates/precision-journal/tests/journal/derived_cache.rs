@@ -125,43 +125,235 @@ fn a_malformed_journal_key_refuses_publication_and_writes_no_row() {
     });
 }
 
-#[test]
-fn malformed_cache_stamps_refuse_queries_and_roll_back_publication() {
-    let project = Project::new();
-    let first = key(&project, b"valid");
-    let second = key(&project, b"damaged");
-    assert!(
-        project
-            .journal
-            .cache_result(&first, b"preserved")
-            .unwrap()
-            .is_continue()
-    );
-    let namespace = encode_record(second.identity()).unwrap();
-    let project = edit_store(project, |writer| {
-        writer.put(CACHE_STAMPS_TABLE, &namespace, &[7]).unwrap();
-    });
-    assert!(matches!(
-        project.journal.cached_result(&second).unwrap_err(),
-        JournalError::Cache(CacheError::StampRead(_))
-    ));
-    assert!(matches!(
-        project
-            .journal
-            .cache_result(&first, b"replacement")
-            .unwrap_err(),
-        JournalError::Cache(CacheError::StampRead(_))
-    ));
+/// A stamp no build of this cache writes.
+const DAMAGED_STAMP: &[u8] = &[7];
+
+fn publish(project: &Project, key: &CacheKey, payload: &[u8]) {
     assert_eq!(
-        project.journal.cached_result(&first).unwrap(),
-        std::ops::ControlFlow::Continue(Some(b"preserved".to_vec()))
+        project.journal.cache_result(key, payload).unwrap(),
+        std::ops::ControlFlow::Continue(CacheWriteOutcome::Stored)
     );
+}
+
+fn payload_of(project: &Project, key: &CacheKey) -> Option<Vec<u8>> {
+    project
+        .journal
+        .cached_result(key)
+        .unwrap()
+        .continue_value()
+        .expect("cache read must complete")
+}
+
+fn row_name(key: &CacheKey) -> Vec<u8> {
+    encode_record(key.identity()).unwrap()
+}
+
+/// Writes `bytes` in the row of `key`, in one of the two cache tables.
+fn overwrite(
+    project: Project,
+    table: precision_store::TableName<'static>,
+    key: &CacheKey,
+    bytes: &[u8],
+) -> Project {
+    let namespace = row_name(key);
     edit_store(project, |writer| {
-        assert_eq!(
-            writer.get(CACHE_STAMPS_TABLE, &namespace).unwrap(),
-            Some(vec![7])
-        );
+        writer.put(table, &namespace, bytes).unwrap();
+    })
+}
+
+/// The identities under which the report of `key` is refused.
+fn refused(project: &Project, key: &CacheKey) -> (InputIdentity, InputIdentity) {
+    match project.journal.cached_result(key).unwrap_err() {
+        JournalError::Cache(
+            CacheError::DamagedStamp {
+                publication,
+                content,
+                ..
+            }
+            | CacheError::ContentMismatch {
+                publication,
+                content,
+            },
+        ) => (publication, content),
+        other => panic!("expected a refused report, got {other:?}"),
+    }
+}
+
+fn discard(project: &Project, (publication, content): (InputIdentity, InputIdentity)) -> bool {
+    project
+        .journal
+        .discard_cached_result(publication, content)
+        .unwrap()
+        .continue_value()
+        .expect("discard must complete")
+}
+
+#[test]
+fn a_damaged_stamp_refuses_its_own_report_and_blocks_no_other() {
+    let project = Project::new();
+    let damaged = key(&project, b"damaged");
+    let neighbor = key(&project, b"neighbor");
+    publish(&project, &damaged, b"kept");
+    publish(&project, &neighbor, b"first");
+    let project = overwrite(project, CACHE_STAMPS_TABLE, &damaged, DAMAGED_STAMP);
+
+    let named = refused(&project, &damaged);
+    assert_eq!(named.1, InputIdentity::of_content(b"kept"));
+    assert!(matches!(
+        project.journal.cached_result(&damaged).unwrap_err(),
+        JournalError::Cache(CacheError::DamagedStamp { .. })
+    ));
+    publish(&project, &neighbor, b"replacement");
+    assert_eq!(
+        payload_of(&project, &neighbor),
+        Some(b"replacement".to_vec())
+    );
+    // Publishing beside the damaged row leaves it named as it was.
+    assert_eq!(refused(&project, &damaged), named);
+
+    assert!(discard(&project, named));
+    assert!(!discard(&project, named));
+    assert_eq!(payload_of(&project, &damaged), None);
+    assert_eq!(
+        payload_of(&project, &neighbor),
+        Some(b"replacement".to_vec())
+    );
+    publish(&project, &damaged, b"again");
+    assert_eq!(payload_of(&project, &damaged), Some(b"again".to_vec()));
+}
+
+#[test]
+fn a_discard_removes_the_row_it_names_whatever_state_the_others_are_in() {
+    let mut project = Project::new();
+    let mut keys: Vec<_> = [&b"one"[..], b"two", b"three", b"four"]
+        .into_iter()
+        .map(|configuration| key(&project, configuration))
+        .collect();
+    // The order of the rows in the store, so that damaged rows stand before and after each named one.
+    keys.sort_by_key(row_name);
+    for key in &keys {
+        publish(&project, key, b"report");
+    }
+    let [stamp, payload, both, sound] = keys.try_into().unwrap();
+    project = overwrite(project, CACHE_STAMPS_TABLE, &stamp, DAMAGED_STAMP);
+    project = overwrite(project, CACHE_RESULTS_TABLE, &payload, b"changed");
+    project = overwrite(project, CACHE_STAMPS_TABLE, &both, DAMAGED_STAMP);
+    project = overwrite(project, CACHE_RESULTS_TABLE, &both, b"changed too");
+
+    let damaged = [&stamp, &payload, &both];
+    let named = damaged.map(|key| refused(&project, key));
+    // A publication identity with the content of another row names nothing.
+    assert!(!discard(&project, (named[0].0, named[2].1)));
+    for index in [1, 2, 0] {
+        assert!(discard(&project, named[index]), "row {index}");
+        assert_eq!(payload_of(&project, damaged[index]), None, "row {index}");
+    }
+    assert_eq!(payload_of(&project, &sound), Some(b"report".to_vec()));
+}
+
+#[test]
+fn a_refusal_of_a_damaged_stamp_is_void_once_its_row_changed() {
+    let project = Project::new();
+    let original = key(&project, b"changing");
+    publish(&project, &original, b"first");
+    let project = overwrite(project, CACHE_STAMPS_TABLE, &original, DAMAGED_STAMP);
+    let named = refused(&project, &original);
+
+    let project = overwrite(project, CACHE_STAMPS_TABLE, &original, &[8]);
+    assert!(!discard(&project, named));
+    let project = overwrite(project, CACHE_STAMPS_TABLE, &original, DAMAGED_STAMP);
+    let project = overwrite(project, CACHE_RESULTS_TABLE, &original, b"other bytes");
+    assert!(!discard(&project, named));
+
+    // A new report takes the place of the damaged row of its own key.
+    publish(&project, &original, b"replacement");
+    assert!(!discard(&project, named));
+    assert_eq!(
+        payload_of(&project, &original),
+        Some(b"replacement".to_vec())
+    );
+}
+
+#[test]
+fn a_stamp_of_an_unknown_form_is_a_damaged_stamp() {
+    let project = Project::new();
+    let original = key(&project, b"form");
+    publish(&project, &original, b"report");
+    let project = overwrite(
+        project,
+        CACHE_STAMPS_TABLE,
+        &original,
+        br#"{"generation":"1"}"#,
+    );
+
+    assert!(matches!(
+        project.journal.cached_result(&original).unwrap_err(),
+        JournalError::Cache(CacheError::DamagedStamp { .. })
+    ));
+}
+
+#[test]
+fn a_damaged_stamp_without_a_payload_is_a_miss_and_leaves_with_the_next_publication() {
+    let project = Project::new();
+    let lost = key(&project, b"lost");
+    let next = key(&project, b"next");
+    let namespace = row_name(&lost);
+    let project = overwrite(project, CACHE_STAMPS_TABLE, &lost, DAMAGED_STAMP);
+
+    assert_eq!(payload_of(&project, &lost), None);
+    publish(&project, &next, b"report");
+    edit_store(project, |writer| {
+        assert_eq!(writer.get(CACHE_STAMPS_TABLE, &namespace).unwrap(), None);
     });
+}
+
+#[test]
+fn a_damaged_row_counts_in_the_bounds_and_is_evicted_before_older_readable_rows() {
+    let project = Project::with_bounds(ResourceBounds::builder().derived_cache_count(3).build());
+    let [oldest, damaged, newer, newest] =
+        [&b"oldest"[..], b"damaged", b"newer", b"newest"].map(|name| key(&project, name));
+    publish(&project, &oldest, b"report");
+    publish(&project, &damaged, b"report");
+    let project = overwrite(project, CACHE_STAMPS_TABLE, &damaged, DAMAGED_STAMP);
+    let namespace = row_name(&damaged);
+
+    publish(&project, &newer, b"report");
+    assert!(matches!(
+        project.journal.cached_result(&damaged).unwrap_err(),
+        JournalError::Cache(CacheError::DamagedStamp { .. })
+    ));
+    publish(&project, &newest, b"report");
+
+    for key in [&oldest, &newer, &newest] {
+        assert_eq!(payload_of(&project, key), Some(b"report".to_vec()));
+    }
+    edit_store(project, |writer| {
+        for table in [CACHE_STAMPS_TABLE, CACHE_RESULTS_TABLE] {
+            assert_eq!(writer.get(table, &namespace).unwrap(), None);
+        }
+    });
+}
+
+#[test]
+fn a_stamp_at_the_last_write_order_blocks_no_publication() {
+    let project = Project::new();
+    let spent = key(&project, b"spent");
+    let neighbor = key(&project, b"neighbor");
+    publish(&project, &spent, b"report");
+    let stamp = encode_record(&StampRecord {
+        content: Some(InputIdentity::of_content(b"report")),
+        incarnation: spent.incarnation(),
+        witness: spent.witness(),
+        written: Sequence::new(u64::MAX),
+    })
+    .unwrap();
+    let project = overwrite(project, CACHE_STAMPS_TABLE, &spent, &stamp);
+
+    publish(&project, &neighbor, b"first");
+    publish(&project, &neighbor, b"second");
+
+    assert_eq!(payload_of(&project, &neighbor), Some(b"second".to_vec()));
+    assert_eq!(payload_of(&project, &spent), Some(b"report".to_vec()));
 }
 
 #[test]
