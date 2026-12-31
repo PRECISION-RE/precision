@@ -410,6 +410,23 @@ fn the_folder_of_the_project_chosen_for_its_address_serves_and_keeps_its_files()
     let input = project.load_small_image();
     let before = project.git(&["status", "--porcelain"]);
     let own = project.root().to_string_lossy().into_owned();
+    // On Unix no other account may enter a chosen folder, and one that others can enter is refused for that.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+
+        use precision_transport::constants::OWNER_ONLY_DIRECTORY_MODE;
+
+        open_to_others(project.root());
+        let refused = project.run(&["--endpoint-directory", &own, "daemon"]);
+        assert!(
+            stderr(&refused).contains("is not private to this account"),
+            "{}",
+            stderr(&refused)
+        );
+        let private = std::fs::Permissions::from_mode(OWNER_ONLY_DIRECTORY_MODE);
+        std::fs::set_permissions(project.root(), private).unwrap();
+    }
     let daemon = DaemonProcess::start(&project, &["--endpoint-directory", &own]);
 
     let status = project.succeed(&["--endpoint-directory", &own, "--mode", "client", "status"]);
