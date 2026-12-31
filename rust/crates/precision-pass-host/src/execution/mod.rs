@@ -1,3 +1,4 @@
+mod cancellation;
 mod constants;
 mod context_admission;
 mod error;
@@ -7,7 +8,8 @@ mod pass_context;
 mod pass_host;
 mod pass_report;
 
-pub use error::{PassFailure, PassFailureKind, PassStop};
+pub use cancellation::{Cancellation, commit_call_change};
+pub use error::{CallCancelled, PassFailure, PassFailureKind, PassStop};
 pub use pass::Pass;
 pub use pass_context::PassContext;
 pub use pass_host::PassHost;

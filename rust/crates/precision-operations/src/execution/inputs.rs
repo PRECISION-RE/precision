@@ -43,6 +43,10 @@ impl<S: Store, V: VersionControl> Operations<S, V> {
         };
         let loaded = Arc::new(loaded);
         let identity = loaded.image().identity();
+        // The registration and the retained location are one change: a cancelled call makes neither.
+        if precision_pass_host::commit_call_change().is_break() {
+            return Ok(ControlFlow::Break(()));
+        }
         if !self.project.manifest()?.inputs().contains(&identity)
             && self
                 .project

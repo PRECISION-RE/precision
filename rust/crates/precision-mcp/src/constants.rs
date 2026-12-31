@@ -1,5 +1,7 @@
 //! Names and texts of the MCP server.
 
+use std::time::Duration;
+
 /// Key of the `_meta` object of a request that states the attribution of the call.
 ///
 /// The value is an object with the optional string members `client`, `author`, `model` and `decisionOrigin`; a
@@ -38,7 +40,8 @@ and the model of the call; state them under the `_meta` key `precision/attributi
 from the ones the server was started with. For a model, `undo` and `redo` reverse only changes recorded as \
 its own: without `sequence` they take the latest one it may still reverse, which need not be the most recent \
 change of the project. The long operations run as tasks when the client declares \
-the tasks extension. A decision receipt confirms recording. Check `precision/decisionNotice` in the result's \
+the tasks extension. A task ends cancelled only when its work changed nothing; one whose change was made before \
+it could stop ends completed, with its result. A decision receipt confirms recording. Check `precision/decisionNotice` in the result's \
 `_meta` for a limited or unknown effect. When it fits, a second text block gives the same notice. A text the product did not write arrives as an object with one member: `programText` \
 holds text of the analysed program, `recordedText` a name, a comment or a reason that a user, an agent or a \
 producer recorded, and `mixedText` a message or a document that may quote them. The message of a refusal is such \
@@ -91,6 +94,18 @@ pub(crate) const PAGE_TOKEN_MEMBERS: [&str; 2] = ["pageToken", "page_token"];
 
 /// Member of a page that lists the items it refuses.
 pub(crate) const REFUSALS_MEMBER: &str = "refusals";
+
+/// Error code of a call that stopped for its cancellation.
+pub(crate) const CANCELED_CODE: &str = "canceled";
+
+/// Error code of a task the daemon follows no request under.
+pub(crate) const NOT_FOUND_CODE: &str = "not_found";
+
+/// Wait before a cancellation the daemon could not take yet is sent again, doubled each time.
+pub(crate) const FIRST_CANCELLATION_PAUSE: Duration = Duration::from_millis(5);
+
+/// Longest wait between two sends of one cancellation.
+pub(crate) const LONGEST_CANCELLATION_PAUSE: Duration = Duration::from_millis(200);
 
 /// Error code of an answer above its byte budget.
 pub(crate) const RESOURCE_EXHAUSTED_CODE: &str = "resource_exhausted";

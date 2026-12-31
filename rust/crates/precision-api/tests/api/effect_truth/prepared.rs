@@ -105,7 +105,7 @@ pub(super) fn request(
             let task = opened
                 .api
                 .tasks()
-                .submit("done", || Ok("{}".to_owned()))
+                .submit("done", |_, _| Ok("{}".to_owned()))
                 .unwrap();
             json!({ "taskId": task.id() })
         }

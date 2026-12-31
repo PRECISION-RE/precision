@@ -62,7 +62,7 @@ async fn a_built_in_service_is_never_taken_over_by_an_extension() {
     let held = other
         .api
         .tasks()
-        .submit("held", || Ok("{}".to_owned()))
+        .submit("held", |_, _| Ok("{}".to_owned()))
         .unwrap();
     let builtin = Router::new().add_service(Arc::new(TaskHandlers::new(state_of(&harness))));
     let extension =

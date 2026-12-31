@@ -56,7 +56,9 @@ impl<S: Store, V: VersionControl> Operations<S, V> {
         if super::projection_entry::projection_entry()?.is_break() {
             return Ok(ControlFlow::Break(()));
         }
-        self.project.write_pending()?;
+        if self.refuse_blocked_pending_writes()?.is_break() {
+            return Ok(ControlFlow::Break(()));
+        }
         let ControlFlow::Continue(loaded) = self.image(input)? else {
             return Ok(ControlFlow::Break(()));
         };
@@ -76,6 +78,11 @@ impl<S: Store, V: VersionControl> Operations<S, V> {
         else {
             return Ok(ControlFlow::Break(()));
         };
+        if precision_pass_host::commit_call_change().is_break() {
+            return Ok(ControlFlow::Break(()));
+        }
+        // A publication needs every recorded entry in the tree.
+        self.project.write_pending()?;
         let ControlFlow::Continue(published) = self
             .project
             .journal()

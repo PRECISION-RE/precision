@@ -4,6 +4,7 @@ use precision_resource_bounds::{
     LiveMemoryReservation, ResourceBound, ResourceRun, ResourceRunError, ResourceUsage,
 };
 
+use super::cancellation::Cancellation;
 use super::error::PassStop;
 use precision_clock::Deadline;
 
@@ -229,12 +230,13 @@ impl PassContext {
         &self.deadline
     }
 
-    /// The point where the pass observes its deadline.
+    /// The point where the pass observes its deadline and the cancellation of its call.
     ///
     /// # Errors
     ///
-    /// A spent time budget or an undeclared deadline resource.
+    /// A cancelled call, a spent time budget or an undeclared deadline resource.
     pub fn checkpoint(&self) -> Result<(), PassStop> {
+        Cancellation::checkpoint().map_err(PassStop::failed)?;
         self.memory.validate_execution(&self.resources)?;
         self.deadline_admission.map_err(PassStop::from)?;
         self.resources.check(ResourceBound::PassTimeBudget, 0)?;

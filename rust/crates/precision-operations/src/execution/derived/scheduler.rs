@@ -164,6 +164,20 @@ impl<S: Store, V: VersionControl> Operations<S, V> {
         Ok(ControlFlow::Continue(completion))
     }
 
+    /// Whether the call was cancelled, in which case the observation of `namespace` is as `previous` again.
+    fn withdrawn_if_cancelled(
+        &self,
+        namespace: NamespaceId,
+        previous: Option<&InvocationObservation>,
+    ) -> bool {
+        let cancelled =
+            precision_pass_host::Cancellation::current().is_some_and(|call| call.stopped());
+        if cancelled {
+            Self::lock(&self.invocations).withdraw(namespace, previous.cloned());
+        }
+        cancelled
+    }
+
     #[expect(
         clippy::too_many_lines,
         reason = "one scheduling pass keeps its states and their transitions in one body"
@@ -249,6 +263,9 @@ impl<S: Store, V: VersionControl> Operations<S, V> {
                 Err(cause) => Err(cause),
             };
             let preparation_refused = prepared.is_err();
+            let previous = Self::lock(&self.invocations)
+                .lookup(&selection.namespace)
+                .cloned();
             RecomputeProgress::<T>::reserve(budget).map_err(NativeProducerError::from)?;
             let admitted = admit_item(
                 selection,
@@ -282,7 +299,9 @@ impl<S: Store, V: VersionControl> Operations<S, V> {
                             projected
                         },
                     );
-                    if super::super::projection_entry::projection_entry()?.is_break() {
+                    if self.withdrawn_if_cancelled(selection.namespace, previous.as_ref())
+                        || super::super::projection_entry::projection_entry()?.is_break()
+                    {
                         return Ok(ControlFlow::Break(()));
                     }
                     match invocation {
@@ -296,6 +315,10 @@ impl<S: Store, V: VersionControl> Operations<S, V> {
                 }
                 Err(cause) => Err(Arc::new(cause)),
             };
+            // A cancelled batch changed nothing: it stops here, and records no refusal for the item it left.
+            if self.withdrawn_if_cancelled(selection.namespace, previous.as_ref()) {
+                return Ok(ControlFlow::Break(()));
+            }
             let observed = match &outcome {
                 Ok(result) => result.read_revision,
                 Err(_) => Self::lock(&self.invocations).refusal_revision(
@@ -313,6 +336,7 @@ impl<S: Store, V: VersionControl> Operations<S, V> {
                 },
             };
             let failed = outcome.is_err();
+
             completed.push(
                 RecomputeResult::builder()
                     .observed_revision(observed)
@@ -320,13 +344,17 @@ impl<S: Store, V: VersionControl> Operations<S, V> {
                     .outcome(outcome)
                     .build(),
             );
-            self.record_invocation(
+            let recorded = self.record_invocation(
                 InvocationObservation::builder()
                     .namespace(selection.namespace)
                     .revision(observed)
                     .state(state)
                     .build(),
-            )?;
+            );
+            if self.withdrawn_if_cancelled(selection.namespace, previous.as_ref()) {
+                return Ok(ControlFlow::Break(()));
+            }
+            recorded?;
             if failed {
                 budget
                     .charge::<NamespaceId>(0)

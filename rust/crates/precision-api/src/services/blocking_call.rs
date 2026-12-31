@@ -4,11 +4,13 @@ use connectrpc::ConnectError;
 use futures_channel::oneshot;
 
 use crate::errors::ErrorCodes;
+use crate::tasks::FollowedRequest;
 
 /// Runs `work` on a thread of its own and waits for it without blocking the thread that polls.
 ///
-/// Synchronous work runs outside the connection's polling thread. A thread that cannot run `work` to the end yields
-/// a generic internal response with the full diagnostic logged.
+/// Synchronous work runs outside the connection's polling thread.
+/// Work for a followed request runs under its cancellation.
+/// A thread that cannot run `work` to the end yields a generic internal response, its diagnostic logged.
 ///
 /// # Errors
 ///
@@ -19,11 +21,21 @@ where
     F: FnOnce() -> Result<T, ConnectError> + Send + 'static,
 {
     let (sender, receiver) = oneshot::channel();
+    let followed = FollowedRequest::current();
     thread::Builder::new()
         .name("precision-operation".to_owned())
         .spawn(move || {
             // A receiver that is gone means the caller gave up; there is nobody to tell.
-            sender.send(work()).ok();
+            let result = match followed {
+                // The request is over only once this work ended, also when its caller left.
+                Some(request) => {
+                    let result = request.enter(work);
+                    request.answered(&result);
+                    result
+                }
+                None => work(),
+            };
+            sender.send(result).ok();
         })
         .map_err(ErrorCodes::internal)?;
     receiver.await.map_err(ErrorCodes::internal)?

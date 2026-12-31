@@ -5,8 +5,9 @@ use std::time::{Duration, Instant};
 
 use connectrpc::{ConnectError, ErrorCode};
 use precision_contract::precision::operation::v1::{
-    CancelTaskRequest, GetTaskRequest, ListTasksRequest, TaskStatus,
+    CancelTaskRequest, GetTaskRequest, ListTasksRequest, Task, TaskStatus,
 };
+use precision_pass_host::commit_call_change;
 
 use crate::support::{Harness, code_of};
 
@@ -46,7 +47,7 @@ async fn a_task_completes_with_the_result_the_work_returned() {
     let task = harness
         .api
         .tasks()
-        .submit("loading", || Ok(r#"{"input":"abc"}"#.to_owned()))
+        .submit("loading", |_, _| Ok(r#"{"input":"abc"}"#.to_owned()))
         .unwrap();
 
     wait_for(&harness, task.id(), TaskStatus::TASK_STATUS_COMPLETED).await;
@@ -70,7 +71,7 @@ async fn a_task_whose_work_fails_ends_failed_with_the_message_of_the_error() {
     let task = harness
         .api
         .tasks()
-        .submit("failing", || {
+        .submit("failing", |_, _| {
             Err(ConnectError::new(
                 ErrorCode::InvalidArgument,
                 "the input is refused",
@@ -97,65 +98,119 @@ async fn a_task_whose_work_panics_fails_alone_and_the_runtime_goes_on() {
     let panicking = harness
         .api
         .tasks()
-        .submit("panicking", || panic!("the work panics on purpose"))
+        .submit("panicking", |_, _| panic!("the work panics on purpose"))
         .unwrap();
     wait_for(&harness, panicking.id(), TaskStatus::TASK_STATUS_FAILED).await;
 
     let next = harness
         .api
         .tasks()
-        .submit("next", || Ok("{}".to_owned()))
+        .submit("next", |_, _| Ok("{}".to_owned()))
         .unwrap();
 
     wait_for(&harness, next.id(), TaskStatus::TASK_STATUS_COMPLETED).await;
 }
 
-#[tokio::test]
-async fn cancelling_a_working_task_ends_it_and_discards_the_late_result() {
-    let harness = Harness::new();
-    let (release, gate) = mpsc::channel::<()>();
-    let task = harness
-        .api
-        .tasks()
-        .submit("waiting", move || {
-            gate.recv().ok();
-            Ok("{}".to_owned())
-        })
-        .unwrap();
-    assert_eq!(
-        status_of(&harness, task.id()).await,
-        Some(TaskStatus::TASK_STATUS_WORKING)
-    );
-
-    let cancelled = harness
+/// Asks the daemon to cancel the task and returns the task it answers.
+async fn cancel(harness: &Harness, task_id: &str) -> Task {
+    harness
         .tasks()
         .cancel_task(CancelTaskRequest {
-            task_id: task.id().to_owned(),
+            task_id: task_id.to_owned(),
             ..CancelTaskRequest::default()
         })
         .await
         .unwrap()
         .into_owned()
-        .task;
-    release.send(()).unwrap();
-    tokio::time::sleep(Duration::from_millis(100)).await;
+        .task
+        .take()
+        .unwrap()
+}
 
-    assert_eq!(
-        cancelled.status.as_known(),
-        Some(TaskStatus::TASK_STATUS_CANCELLED)
-    );
-    assert_eq!(
-        status_of(&harness, task.id()).await,
-        Some(TaskStatus::TASK_STATUS_CANCELLED)
-    );
-    let read = harness
+async fn read(harness: &Harness, task_id: &str) -> Task {
+    harness
         .tasks()
-        .get_task(get(task.id()))
+        .get_task(get(task_id))
         .await
         .unwrap()
         .into_owned()
-        .task;
-    assert_eq!(read.result_json, None);
+        .task
+        .take()
+        .unwrap()
+}
+
+#[tokio::test]
+async fn a_cancelled_task_stays_working_until_its_work_stops_and_then_is_cancelled() {
+    let harness = Harness::new();
+    let (release, gate) = mpsc::channel::<()>();
+    let task = harness
+        .api
+        .tasks()
+        .submit("waiting", move |_, cancellation| {
+            gate.recv().ok();
+            cancellation.enter(|| {
+                if commit_call_change().is_break() {
+                    return Err(ConnectError::canceled("stopped"));
+                }
+                Ok("{}".to_owned())
+            })
+        })
+        .unwrap();
+
+    let asked = cancel(&harness, task.id()).await;
+    let asked_again = cancel(&harness, task.id()).await;
+
+    assert_eq!(
+        asked.status.as_known(),
+        Some(TaskStatus::TASK_STATUS_WORKING)
+    );
+    assert!(
+        asked.status_message.contains("cancellation requested"),
+        "{}",
+        asked.status_message
+    );
+    assert_eq!(asked_again.last_updated_at, asked.last_updated_at);
+    release.send(()).unwrap();
+    wait_for(&harness, task.id(), TaskStatus::TASK_STATUS_CANCELLED).await;
+    assert_eq!(read(&harness, task.id()).await.result_json, None);
+    let after = cancel(&harness, task.id()).await;
+    assert_eq!(
+        after.status.as_known(),
+        Some(TaskStatus::TASK_STATUS_CANCELLED)
+    );
+}
+
+#[tokio::test]
+async fn a_task_cancelled_after_its_change_ends_completed_with_its_result() {
+    let harness = Harness::new();
+    let (changed, started) = mpsc::channel::<()>();
+    let (release, gate) = mpsc::channel::<()>();
+    let task = harness
+        .api
+        .tasks()
+        .submit("changing", move |_, cancellation| {
+            cancellation.enter(|| {
+                assert!(commit_call_change().is_continue());
+                changed.send(()).unwrap();
+                gate.recv().ok();
+                assert!(commit_call_change().is_continue());
+                Ok(r#"{"input":"abc"}"#.to_owned())
+            })
+        })
+        .unwrap();
+    started.recv_timeout(Duration::from_secs(10)).unwrap();
+
+    cancel(&harness, task.id()).await;
+    release.send(()).unwrap();
+
+    wait_for(&harness, task.id(), TaskStatus::TASK_STATUS_COMPLETED).await;
+    let ended = read(&harness, task.id()).await;
+    assert_eq!(ended.result_json.as_deref(), Some(r#"{"input":"abc"}"#));
+    assert!(
+        ended.status_message.contains("did not stop the work"),
+        "{}",
+        ended.status_message
+    );
 }
 
 #[tokio::test]
@@ -164,7 +219,7 @@ async fn cancelling_a_task_that_ended_changes_nothing() {
     let task = harness
         .api
         .tasks()
-        .submit("quick", || Ok("{}".to_owned()))
+        .submit("quick", |_, _| Ok("{}".to_owned()))
         .unwrap();
     wait_for(&harness, task.id(), TaskStatus::TASK_STATUS_COMPLETED).await;
 
@@ -210,12 +265,12 @@ async fn the_tasks_are_listed_in_the_order_they_were_started_with_a_cursor() {
     let first = harness
         .api
         .tasks()
-        .submit("first", || Ok("{}".to_owned()))
+        .submit("first", |_, _| Ok("{}".to_owned()))
         .unwrap();
     let second = harness
         .api
         .tasks()
-        .submit("second", || Ok("{}".to_owned()))
+        .submit("second", |_, _| Ok("{}".to_owned()))
         .unwrap();
 
     let page = harness

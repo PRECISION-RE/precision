@@ -1,5 +1,6 @@
 mod analysis_semantics_gate;
 mod analysis_semantics_version;
+mod cancellation;
 mod codec_stack;
 mod coordinator;
 mod declaration_metadata;

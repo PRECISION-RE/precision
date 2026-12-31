@@ -1,24 +1,23 @@
 use std::future::Future;
 use std::sync::Arc;
 
-use connectrpc::{ConnectError, ErrorCode};
-use precision_api::TaskRuntime;
+use precision_api::TaskTransport;
 use precision_attribution::AttributionRecord;
 use precision_resource_bounds::ResourceBounds;
 use precision_transport::LocalTransport;
 use rmcp::ErrorData as McpError;
 use rmcp::ServerHandler;
 use rmcp::model::{
-    CallToolRequestParams, CallToolResponse, CancelTaskParams, CreateTaskResult, GetTaskParams,
-    GetTaskResult, Implementation, ListToolsResult, PaginatedRequestParams, ServerCapabilities,
-    ServerConfig, Tool,
+    CallToolRequestParams, CallToolResponse, CancelTaskParams, GetTaskParams, GetTaskResult,
+    Implementation, ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig,
+    Tool,
 };
 use rmcp::service::{MaybeSendFuture, RequestContext, RoleServer};
 use serde_json::Value;
-use tokio::runtime::Handle;
 
 use super::budgeted_call::BudgetedCall;
-use super::task_view::TaskView;
+use super::call_outcome::CallOutcome;
+use super::session_tasks::SessionTasks;
 use crate::attribution::AttributionMeta;
 use crate::catalog::{CatalogTool, ToolCatalog};
 use crate::constants::{SERVER_INSTRUCTIONS, SERVER_NAME};
@@ -27,14 +26,16 @@ use crate::constants::{SERVER_INSTRUCTIONS, SERVER_NAME};
 ///
 /// Every tool call goes through the handlers of the API over the transport, as `ProtoJSON` with the attribution
 /// in the headers, so the answer is the one the command line gets. A long operation runs as a task when the client
-/// declares the tasks extension; the tasks live in the server, which polls the daemon on their behalf.
+/// declares the tasks extension.
+/// The tasks live in the server.
+/// It has the daemon follow their calls, answers about them and cancels them as the session ends.
 #[derive(Debug, Clone)]
 pub struct McpServer {
     catalog: Arc<ToolCatalog>,
     transport: LocalTransport,
     defaults: AttributionRecord,
     bounds: ResourceBounds,
-    tasks: TaskRuntime,
+    session: Arc<SessionTasks>,
     version: String,
 }
 
@@ -51,12 +52,17 @@ impl McpServer {
         #[builder(default)] bounds: ResourceBounds,
         version: impl Into<String>,
     ) -> Self {
+        let session = Arc::new(SessionTasks::new(
+            transport.clone(),
+            defaults.clone(),
+            bounds,
+        ));
         Self {
             catalog: Arc::new(catalog),
             transport,
             defaults,
             bounds,
-            tasks: TaskRuntime::new(),
+            session,
             version: version.into(),
         }
     }
@@ -86,51 +92,6 @@ impl McpServer {
             .find(name)
             .ok_or_else(|| McpError::invalid_params(format!("no tool is named {name:?}"), None))
     }
-
-    fn task_state(&self, id: &str) -> Result<GetTaskResult, McpError> {
-        let snapshot = self
-            .tasks
-            .get(id)
-            .ok_or_else(|| McpError::invalid_params(format!("no task is named {id:?}"), None))?;
-        let detailed = TaskView::detailed(&snapshot)
-            .map_err(|error| McpError::internal_error(error.to_string(), None))?;
-        Ok(GetTaskResult::new(detailed))
-    }
-
-    /// Starts the call as a task and returns the seed of the task.
-    fn start_task(
-        &self,
-        entry: &CatalogTool,
-        who: AttributionRecord,
-        body: String,
-    ) -> Result<CreateTaskResult, McpError> {
-        let transport = self.transport.clone();
-        let bounds = self.bounds;
-        let entry = entry.clone();
-        let handle = Handle::current();
-        let message = format!("{} is running", entry.tool().name);
-        let snapshot = self
-            .tasks
-            .submit(&message, move || {
-                let call = BudgetedCall {
-                    entry: &entry,
-                    transport: &transport,
-                    who: &who,
-                    bounds: &bounds,
-                };
-                let result = handle.block_on(call.answer(&body));
-                serde_json::to_string(&result).map_err(|error| {
-                    ConnectError::new(
-                        ErrorCode::Internal,
-                        format!("the result of the call cannot be written: {error}"),
-                    )
-                })
-            })
-            .map_err(|error| McpError::internal_error(error.to_string(), None))?;
-        let seed = TaskView::seed(&snapshot)
-            .map_err(|error| McpError::internal_error(error.to_string(), None))?;
-        Ok(CreateTaskResult::new(seed))
-    }
 }
 
 impl ServerHandler for McpServer {
@@ -159,15 +120,23 @@ impl ServerHandler for McpServer {
                 .client_capabilities()
                 .is_some_and(|capabilities| capabilities.supports_tasks());
         if as_task {
-            return Ok(CallToolResponse::Task(self.start_task(entry, who, body)?));
+            return Ok(CallToolResponse::Task(
+                self.session.start(entry, who, body)?,
+            ));
         }
+        let transport = TaskTransport::new(self.transport.clone(), None);
         let call = BudgetedCall {
             entry,
-            transport: &self.transport,
+            transport: &transport,
             who: &who,
             bounds: &self.bounds,
+            cancellation: None,
         };
-        Ok(CallToolResponse::Complete(call.answer(&body).await))
+        let result = call
+            .answer(&body)
+            .await
+            .unwrap_or_else(CallOutcome::cancelled);
+        Ok(CallToolResponse::Complete(result))
     }
 
     fn get_task(
@@ -175,7 +144,7 @@ impl ServerHandler for McpServer {
         request: GetTaskParams,
         _context: RequestContext<RoleServer>,
     ) -> impl Future<Output = Result<GetTaskResult, McpError>> + MaybeSendFuture + '_ {
-        std::future::ready(self.task_state(&request.task_id))
+        std::future::ready(self.session.state(&request.task_id))
     }
 
     fn cancel_task(
@@ -183,12 +152,7 @@ impl ServerHandler for McpServer {
         request: CancelTaskParams,
         _context: RequestContext<RoleServer>,
     ) -> impl Future<Output = Result<(), McpError>> + MaybeSendFuture + '_ {
-        std::future::ready(
-            self.tasks
-                .cancel(&request.task_id)
-                .map(|_snapshot| ())
-                .map_err(|error| McpError::invalid_params(error.to_string(), None)),
-        )
+        std::future::ready(self.session.cancel(&request.task_id).map(|_snapshot| ()))
     }
 
     fn get_info(&self) -> ServerConfig {

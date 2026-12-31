@@ -1,23 +1,22 @@
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 
-use precision_api::{CallFailure, RawCall, page_items_member, restate_refusals};
+use precision_api::constants::CANCELLED_CALL_MESSAGE;
+use precision_api::{
+    CallFailure, Cancellation, RawCall, TaskTransport, page_items_member, restate_refusals,
+};
 use precision_attribution::AttributionRecord;
 use precision_resource_bounds::{ResourceBound, ResourceBounds};
-use precision_transport::LocalTransport;
 use rmcp::model::CallToolResult;
 use serde_json::{Map, Value};
 
 use super::call_outcome::CallOutcome;
 use crate::catalog::CatalogTool;
 use crate::constants::{
-    ITEM_ID_MEMBER, OVER_BUDGET_REMEDY, PAGE_BUDGET_MEMBERS, PAGE_SIZE_MEMBERS, PAGE_TOKEN_MEMBERS,
-    REFUSALS_MEMBER, RESOURCE_EXHAUSTED_CODE,
+    CANCELED_CODE, ITEM_ID_MEMBER, OVER_BUDGET_REMEDY, PAGE_BUDGET_MEMBERS, PAGE_SIZE_MEMBERS,
+    PAGE_TOKEN_MEMBERS, REFUSALS_MEMBER, RESOURCE_EXHAUSTED_CODE,
 };
 use crate::marking::MarkedAnswer;
-
-/// The bytes the page of a refused item takes once marked, by item.
-type Needed = BTreeMap<String, u64>;
 
 /// One tool call, whose budget of bytes holds on the text the client receives, once marked.
 ///
@@ -25,20 +24,35 @@ type Needed = BTreeMap<String, u64>;
 /// A page that passes its budget once marked is asked again with fewer items, and an item that passes it alone is
 /// refused by the handlers, which name it and give the token past it. Any other answer above its budget is
 /// refused whole.
+/// A call of a task that was cancelled before it changed anything has no result.
 pub(super) struct BudgetedCall<'a> {
     pub(super) entry: &'a CatalogTool,
-    pub(super) transport: &'a LocalTransport,
+    pub(super) transport: &'a TaskTransport,
     pub(super) who: &'a AttributionRecord,
     pub(super) bounds: &'a ResourceBounds,
+    /// The cancellation of the task the call runs as.
+    pub(super) cancellation: Option<&'a Cancellation>,
+}
+
+/// The bytes the page of a refused item takes once marked, by item.
+type Needed = BTreeMap<String, u64>;
+
+/// Why the handlers gave no answer.
+enum Unanswered {
+    /// The call stopped for its cancellation, having changed nothing.
+    Cancelled,
+    /// The handlers or the transport refused it.
+    Refused(CallFailure),
 }
 
 impl BudgetedCall<'_> {
     /// The result of the call with the arguments `body`.
-    pub(super) async fn answer(&self, body: &str) -> CallToolResult {
+    /// `None` when the call was cancelled before it changed anything.
+    pub(super) async fn answer(&self, body: &str) -> Option<CallToolResult> {
         let marks = self.entry.marks();
         let answer = match self.send(body).await {
             Ok(answer) => answer,
-            Err(failure) => return CallOutcome::of(Err(failure), marks),
+            Err(unanswered) => return self.unanswered(unanswered),
         };
         let budget = self.budget(body);
         // Only a read may be asked again, for fewer items or for what a refused one takes.
@@ -56,7 +70,7 @@ impl BudgetedCall<'_> {
             Some((_, arguments)) => {
                 match self.stated(arguments, budget, answer, &mut needed).await {
                     Ok(answer) => answer,
-                    Err(failure) => return CallOutcome::of(Err(failure), marks),
+                    Err(unanswered) => return self.unanswered(unanswered),
                 }
             }
             None => answer,
@@ -74,9 +88,9 @@ impl BudgetedCall<'_> {
                 )
                 .await
             {
-                return CallOutcome::recorded(marked, notice, budget);
+                return Some(CallOutcome::recorded(marked, notice, budget));
             }
-            return CallOutcome::marked(marked);
+            return Some(CallOutcome::marked(marked));
         }
         // The first call of a listing already succeeded: a smaller page of it can be asked.
         if let Some((member, arguments)) = &listing {
@@ -84,7 +98,20 @@ impl BudgetedCall<'_> {
                 .fewer_items(arguments, &answer, member, budget, &mut needed)
                 .await;
         }
-        Self::over_budget(marked.text().len(), budget)
+        Some(Self::over_budget(marked.text().len(), budget))
+    }
+
+    /// Whether the task of the call was asked to cancel.
+    fn asked_to_cancel(&self) -> bool {
+        self.cancellation.is_some_and(Cancellation::requested)
+    }
+
+    /// The result of a call the handlers gave no answer to, `None` when it was cancelled.
+    fn unanswered(&self, unanswered: Unanswered) -> Option<CallToolResult> {
+        match unanswered {
+            Unanswered::Cancelled => None,
+            Unanswered::Refused(failure) => Some(CallOutcome::of(Err(failure), self.entry.marks())),
+        }
     }
 
     /// The largest page of the listing of `arguments` that fits `budget`.
@@ -96,7 +123,7 @@ impl BudgetedCall<'_> {
         member: &str,
         budget: u64,
         needed: &mut Needed,
-    ) -> CallToolResult {
+    ) -> Option<CallToolResult> {
         let marks = self.entry.marks();
         let mut found = None;
         let (mut low, mut high) = (1, Outcomes::of(answer, member).all().saturating_sub(1));
@@ -104,11 +131,11 @@ impl BudgetedCall<'_> {
             let size = low + (high - low) / 2;
             let page = match self.send(&page_of(arguments, size, None)).await {
                 Ok(page) => page,
-                Err(failure) => return CallOutcome::of(Err(failure), marks),
+                Err(unanswered) => return self.unanswered(unanswered),
             };
             let page = match self.stated(arguments, budget, page, needed).await {
                 Ok(page) => page,
-                Err(failure) => return CallOutcome::of(Err(failure), marks),
+                Err(unanswered) => return self.unanswered(unanswered),
             };
             let marked = marks.mark(&page);
             if fits(&marked, budget) {
@@ -119,7 +146,7 @@ impl BudgetedCall<'_> {
             }
         }
         match found {
-            Some(marked) => CallOutcome::marked(marked),
+            Some(marked) => Some(CallOutcome::marked(marked)),
             None => {
                 self.without_first_item(arguments, member, budget, needed)
                     .await
@@ -137,19 +164,19 @@ impl BudgetedCall<'_> {
         member: &str,
         budget: u64,
         needed: &mut Needed,
-    ) -> CallToolResult {
+    ) -> Option<CallToolResult> {
         let marks = self.entry.marks();
         let alone = match self.send(&page_of(arguments, 1, None)).await {
             Ok(alone) => alone,
-            Err(failure) => return CallOutcome::of(Err(failure), marks),
+            Err(unanswered) => return self.unanswered(unanswered),
         };
         let alone = match self.stated(arguments, budget, alone, needed).await {
             Ok(alone) => alone,
-            Err(failure) => return CallOutcome::of(Err(failure), marks),
+            Err(unanswered) => return self.unanswered(unanswered),
         };
         let marked = marks.mark(&alone);
         if fits(&marked, budget) {
-            return CallOutcome::marked(marked);
+            return Some(CallOutcome::marked(marked));
         }
         let item_bytes = length(&marked);
         let mut cap = u64::try_from(alone.len()).unwrap_or(u64::MAX).min(budget);
@@ -157,18 +184,18 @@ impl BudgetedCall<'_> {
             cap = cap.saturating_sub(1);
             let page = match self.send(&page_of(arguments, 1, Some(cap))).await {
                 Ok(page) => page,
-                Err(failure) => return CallOutcome::of(Err(failure), marks),
+                Err(unanswered) => return self.unanswered(unanswered),
             };
             if Outcomes::of(&page, member).listed == 0 {
                 let stated =
                     restate_refusals(&page, |_| Some((budget, item_bytes))).unwrap_or(page);
                 let refused = marks.mark(&stated);
                 if fits(&refused, budget) {
-                    return CallOutcome::marked(refused);
+                    return Some(CallOutcome::marked(refused));
                 }
             }
             if cap == 0 {
-                return Self::over_budget(marked.text().len(), budget);
+                return Some(Self::over_budget(marked.text().len(), budget));
             }
             cap /= 2;
         }
@@ -183,7 +210,7 @@ impl BudgetedCall<'_> {
         budget: u64,
         page: String,
         needed: &mut Needed,
-    ) -> Result<String, CallFailure> {
+    ) -> Result<String, Unanswered> {
         let refused = refused_items(&page);
         if refused.is_empty() {
             return Ok(page);
@@ -208,7 +235,7 @@ impl BudgetedCall<'_> {
         &self,
         arguments: &Map<String, Value>,
         item: &str,
-    ) -> Result<Option<u64>, CallFailure> {
+    ) -> Result<Option<u64>, Unanswered> {
         // The shortest page from the start of this one that refuses the item ends on it.
         let mut before = None;
         let (mut low, mut high) = (1_usize, self.page_entries());
@@ -247,18 +274,36 @@ impl BudgetedCall<'_> {
     }
 
     /// The answer of the handlers to `body`.
-    async fn send(&self, body: &str) -> Result<String, CallFailure> {
+    /// A call whose task was asked to cancel is not sent.
+    async fn send(&self, body: &str) -> Result<String, Unanswered> {
+        if self.asked_to_cancel() {
+            return Err(Unanswered::Cancelled);
+        }
         let operation = self.entry.operation();
         let body = match operation.response_budget() {
-            Some(field) => Cow::Owned(RawCall::with_response_budget(body, field, self.bounds)?),
+            Some(field) => Cow::Owned(
+                RawCall::with_response_budget(body, field, self.bounds)
+                    .map_err(Unanswered::Refused)?,
+            ),
             None => Cow::Borrowed(body),
         };
         let path = operation.path();
-        if operation.paged() {
+        let answer = if operation.paged() {
             RawCall::send_paged(self.transport, self.who, &path, &body, self.bounds).await
         } else {
             RawCall::send_bounded(self.transport, self.who, &path, &body, self.bounds).await
-        }
+        };
+        answer.map_err(|failure| {
+            let stopped = failure.code() == CANCELED_CODE
+                && failure
+                    .account()
+                    .is_some_and(|account| account == CANCELLED_CALL_MESSAGE);
+            if stopped {
+                Unanswered::Cancelled
+            } else {
+                Unanswered::Refused(failure)
+            }
+        })
     }
 
     /// The bytes the text of the result of `body` may take: what the call offers, within `api-response-size`.

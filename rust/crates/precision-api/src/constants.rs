@@ -38,6 +38,26 @@ pub const MAX_TASKS: usize = 1024;
 /// Format of the text of a task time: RFC 3339 in UTC with millisecond precision.
 pub const RFC3339_MILLISECOND_FORMAT: &str = "%Y-%m-%dT%H:%M:%S%.3fZ";
 
+/// Header that states the task a request is made under, so that the daemon follows it and can cancel it.
+pub const TASK_HEADER: &str = "precision-task";
+
+/// What a call says that stopped for its cancellation.
+pub const CANCELLED_CALL_MESSAGE: &str = "the call was cancelled before it changed the project";
+
+/// What a working task says once its cancellation was asked for.
+pub(crate) const TASK_CANCELLATION_REQUESTED: &str =
+    "cancellation requested; the operation has not ended yet";
+
+/// What a cancelled task says.
+pub(crate) const TASK_CANCELLED: &str = "cancelled before it changed anything";
+
+/// What a completed task says.
+pub(crate) const TASK_COMPLETED: &str = "completed";
+
+/// What a task says that completed although its cancellation was asked for.
+pub(crate) const TASK_COMPLETED_AFTER_REQUEST: &str =
+    "completed; the cancellation was asked for and did not stop the work";
+
 /// Header that states the version of the Connect protocol.
 pub const CONNECT_PROTOCOL_VERSION_HEADER: &str = "connect-protocol-version";
 

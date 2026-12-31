@@ -18,7 +18,8 @@ pub use budget::{
     BudgetPayloadWriter, COLLECTION_OVERHEAD_BYTES, PassBudget, RetainedPayloadReservation,
 };
 pub use execution::{
-    Deadline, Pass, PassContext, PassFailure, PassFailureKind, PassHost, PassReport, PassStop,
+    CallCancelled, Cancellation, Deadline, Pass, PassContext, PassFailure, PassFailureKind,
+    PassHost, PassReport, PassStop, commit_call_change,
 };
 pub use frontier::enqueue_once;
 pub use identity::{PassIdentity, PassName, PassNameError, PassOrigin};

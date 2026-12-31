@@ -76,6 +76,26 @@ impl InvocationSession {
         Ok(())
     }
 
+    /// Puts back what `namespace` showed before an item that changed nothing: `previous`, or no observation.
+    ///
+    /// A continuation issued since then is refused, as after every change of the observations.
+    pub(crate) fn withdraw(
+        &mut self,
+        namespace: NamespaceId,
+        previous: Option<InvocationObservation>,
+    ) {
+        match previous {
+            Some(previous) => {
+                self.observations.insert(namespace, previous);
+            }
+            None => {
+                self.observations.remove(&namespace);
+            }
+        }
+        // A saturated stamp refuses every further record, so no page can be taken for a later one.
+        self.binding.revision = self.binding.revision.saturating_add(1);
+    }
+
     pub(crate) fn page(
         &self,
         expected: Option<InvocationBinding>,
@@ -213,6 +233,25 @@ mod tests {
                 InvocationSessionError::Stale { .. }
             ))
         ));
+    }
+
+    #[test]
+    fn a_withdrawn_observation_leaves_what_stood_before_it_and_a_new_stamp() {
+        let mut session = InvocationSession::new().unwrap();
+        let mut earlier = observation();
+        earlier.state = InvocationState::Reconstructing;
+        for previous in [None, Some(earlier)] {
+            session.record(observation(), |_, _| Ok(())).unwrap();
+            let stamp = session.binding;
+
+            session.withdraw(observation().namespace, previous.clone());
+
+            assert_eq!(
+                session.lookup(&observation().namespace).is_some(),
+                previous.is_some()
+            );
+            assert_eq!(session.binding.revision, stamp.revision + 1);
+        }
     }
 
     #[test]

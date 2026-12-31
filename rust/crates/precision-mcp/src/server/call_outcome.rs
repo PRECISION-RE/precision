@@ -1,11 +1,12 @@
 use std::collections::BTreeMap;
 
 use precision_api::CallFailure;
+use precision_api::constants::CANCELLED_CALL_MESSAGE;
 use precision_contract_projection::TextOrigin;
 use rmcp::model::{CallToolResult, ContentBlock, JsonObject, MetaObject};
 use serde_json::Value;
 
-use crate::constants::{DECISION_NOTICE_META_KEY, TEXT_ORIGIN_META_KEY};
+use crate::constants::{CANCELED_CODE, DECISION_NOTICE_META_KEY, TEXT_ORIGIN_META_KEY};
 use crate::marking::{MarkedAnswer, TextMarks, member};
 
 /// What a tool call gives the client, from the answer of the operation.
@@ -32,6 +33,15 @@ impl CallOutcome {
                 ))
             }
         }
+    }
+
+    /// The result of a call that stopped for its cancellation and has no task to say so.
+    pub(super) fn cancelled() -> CallToolResult {
+        Self::error(TextMarks::refusal(
+            CANCELED_CODE,
+            Some(CANCELLED_CALL_MESSAGE),
+            None,
+        ))
     }
 
     /// The result of the answer `marked`.

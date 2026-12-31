@@ -106,7 +106,7 @@ where
     /// The dispatcher of the daemon: the built-in services, to which extensions can contribute.
     #[must_use]
     pub fn dispatcher(&self) -> ApiDispatcher {
-        ApiDispatcher::new(self.router())
+        ApiDispatcher::new(self.router()).following(self.tasks().clone())
     }
 
     /// A request target paired with the operations that own its authority.

@@ -19,6 +19,7 @@ mod subjects;
 
 mod conflicts;
 mod operations;
+mod pending_writes;
 
 pub use derived::{InvocationBinding, InvocationSessionError, SelectionDigest};
 pub use operations::Operations;

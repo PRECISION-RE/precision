@@ -1,6 +1,7 @@
 //! A project, the API over it, the MCP server over the API and a client connected to the server in memory.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, mpsc};
+use std::time::Duration;
 
 use precision_api::{Api, RawCall};
 use precision_attribution::AttributionRecord;
@@ -8,12 +9,15 @@ use precision_contract_projection::DescriptorModel;
 use precision_decoder_iced_x86::IcedDecoder;
 use precision_decoder_yaxpeax_x86::YaxpeaxDecoder;
 use precision_fixtures::{ProjectDirectory, SMALL_IMAGE_TEXT_ADDRESS};
+use precision_loader::{LoadError, LoadedImage, Loader};
 use precision_loader_object::ObjectLoader;
 use precision_mcp::{McpServer, ToolCatalog};
 use precision_operations::{AnalysisParts, Operations, OperationsConfig};
+use precision_pass_host::PassContext;
 use precision_project::{OpenAuthority, OpenOptions, OpenOutcome, Project};
 use precision_registry::OperationRegistry;
 use precision_reproducibility::ArtifactIdentity;
+use precision_resource_bounds::BoundDeclarations;
 use precision_store_redb::RedbStore;
 use precision_transport::LocalTransport;
 use precision_version_control::CommitIdentity;
@@ -28,6 +32,9 @@ use serde_json::{Value, json};
 
 pub(crate) use precision_fixtures::{human, llm};
 
+/// How long a load waits at its gate for a test that never lets it go.
+const GATE_PATIENCE: Duration = Duration::from_secs(20);
+
 /// The client the tests drive the server with.
 pub(crate) type TestClient = RunningService<RoleClient, ClientConfig>;
 
@@ -36,9 +43,80 @@ pub(crate) struct Harness {
     pub(crate) directory: ProjectDirectory,
     pub(crate) api: Api<RedbStore, GixVersionControl>,
     pub(crate) client: TestClient,
+    /// Ends when the server ends its session.
+    pub(crate) server: tokio::task::JoinHandle<()>,
+}
+
+/// What a test holds of a load it can stop half-way.
+pub(crate) struct LoadGate {
+    /// Receives once a load reached the gate.
+    pub(crate) arrived: mpsc::Receiver<()>,
+    /// Lets the load waiting at the gate go on.
+    pub(crate) release: mpsc::Sender<()>,
+    /// Receives once that load left the loader.
+    pub(crate) left: mpsc::Receiver<()>,
+}
+
+/// A loader that waits at its gate before it reads the image, so that a test acts while the load works.
+#[derive(Debug)]
+struct GatedLoader {
+    arrived: mpsc::Sender<()>,
+    release: Mutex<mpsc::Receiver<()>>,
+    left: mpsc::Sender<()>,
+}
+
+impl Loader for GatedLoader {
+    fn resource_declarations(&self) -> BoundDeclarations {
+        ObjectLoader.resource_declarations()
+    }
+
+    fn load_in_context(
+        &self,
+        input: &[u8],
+        context: &PassContext,
+    ) -> Result<LoadedImage, LoadError> {
+        self.arrived.send(()).ok();
+        self.release
+            .lock()
+            .unwrap()
+            .recv_timeout(GATE_PATIENCE)
+            .ok();
+        let loaded = ObjectLoader.load_in_context(input, context);
+        self.left.send(()).ok();
+        loaded
+    }
 }
 
 impl Harness {
+    /// A harness with the tasks extension whose loads wait at a gate.
+    pub(crate) async fn with_gated_loader() -> (Self, LoadGate) {
+        let (arrived, at_gate) = mpsc::channel();
+        let (release, gate) = mpsc::channel();
+        let (left, gone) = mpsc::channel();
+        let parts = AnalysisParts::builder()
+            .loader(Arc::new(GatedLoader {
+                arrived,
+                release: Mutex::new(gate),
+                left,
+            }))
+            .primary_decoder(Arc::new(IcedDecoder))
+            .secondary_decoder(Arc::new(YaxpeaxDecoder))
+            .build();
+        let harness = Self::build_with_parts(
+            true,
+            human("mcp", "alice"),
+            precision_resource_bounds::ResourceBounds::default(),
+            parts,
+        )
+        .await;
+        let gate = LoadGate {
+            arrived: at_gate,
+            release,
+            left: gone,
+        };
+        (harness, gate)
+    }
+
     /// A harness whose client does not declare the tasks extension.
     pub(crate) async fn new() -> Self {
         Self::build(false, human("mcp", "alice")).await
@@ -141,7 +219,7 @@ impl Harness {
         };
         let operations = Arc::new(operations);
         let api = Api::new(operations);
-        let server = McpServer::builder()
+        let session_server = McpServer::builder()
             .catalog(catalog())
             .transport(LocalTransport::in_process(api.service()))
             .defaults(defaults)
@@ -149,8 +227,8 @@ impl Harness {
             .version("0.0.0")
             .build();
         let (server_transport, client_transport) = tokio::io::duplex(1 << 16);
-        tokio::spawn(async move {
-            let running = server.serve(server_transport).await.unwrap();
+        let session = tokio::spawn(async move {
+            let running = session_server.serve(server_transport).await.unwrap();
             running.waiting().await.unwrap();
         });
         let capabilities = if tasks {
@@ -166,6 +244,7 @@ impl Harness {
             directory,
             api,
             client,
+            server: session,
         }
     }
 

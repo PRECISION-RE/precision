@@ -7,14 +7,19 @@ use connectrpc::{Dispatcher, MethodDescriptor, Payload, RequestContext, Router};
 
 use connectrpc::CodecFormat;
 
+use crate::constants::TASK_HEADER;
+use crate::tasks::{FollowedAnswer, TaskRuntime};
+
 /// The dispatcher the daemon serves: the built-in services first, then the services contributed at run time.
 ///
 /// The built-in services are registered through the generated and documented paths. A service an extension
 /// contributes at run time goes through [`ApiDispatcher::contribute`], and a path the built-in services answer is
 /// never taken from them: they are asked first.
+/// A unary request that states a task is followed by the runtime of the tasks, which can cancel it.
 pub struct ApiDispatcher {
     builtin: Router,
     extensions: Vec<Arc<dyn Dispatcher>>,
+    tasks: Option<TaskRuntime>,
 }
 
 impl ApiDispatcher {
@@ -24,7 +29,15 @@ impl ApiDispatcher {
         Self {
             builtin,
             extensions: Vec::new(),
+            tasks: None,
         }
+    }
+
+    /// Follows in `tasks` the requests that state a task.
+    #[must_use]
+    pub(crate) fn following(mut self, tasks: TaskRuntime) -> Self {
+        self.tasks = Some(tasks);
+        self
     }
 
     /// Adds the services of `dispatcher`, asked after the built-in ones and after those added before.
@@ -72,7 +85,16 @@ impl Dispatcher for ApiDispatcher {
         format: CodecFormat,
     ) -> UnaryResult {
         ctx.extensions_mut().insert(format);
-        self.answering(path).call_unary(path, ctx, request, format)
+        let followed = self.tasks.as_ref().and_then(|tasks| {
+            let id = ctx.headers().get(TASK_HEADER)?.to_str().ok()?;
+            let method = path.rsplit('/').next().unwrap_or(path);
+            tasks.follow(id, &format!("{method} is running"))
+        });
+        let Some(followed) = followed else {
+            return self.answering(path).call_unary(path, ctx, request, format);
+        };
+        let answer = followed.enter(|| self.answering(path).call_unary(path, ctx, request, format));
+        Box::pin(FollowedAnswer::new(answer, followed))
     }
 
     fn call_server_streaming(

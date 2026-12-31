@@ -31,7 +31,7 @@ mod tasks;
 pub use api::{Api, connect_service, connect_switchable_service};
 pub use api_dispatcher::ApiDispatcher;
 pub use attribution::AttributionHeaders;
-pub use client::{CallFailure, RawCall};
+pub use client::{CallFailure, RawCall, TaskTransport};
 pub use errors::{ErrorCodes, RequestValidation};
 pub use maintenance::{
     LiftSignal, MaintenanceApi, MaintenanceDispatcher, MaintenanceHandlers, MaintenanceState,
@@ -43,6 +43,7 @@ pub use mapping::{
     ProjectMapping, ResolvedFactMapping, SourceControlMapping, StoreLifecycleMapping, TaskMapping,
     page_item_members, page_items_member, restate_refusals,
 };
+pub use precision_pass_host::Cancellation;
 pub use request_target::RequestTarget;
 pub use response::{BodylessRefusalService, RequestServiceError};
 pub use services::{

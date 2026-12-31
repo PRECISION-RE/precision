@@ -98,10 +98,10 @@ impl<S: Store, V: VersionControl> Operations<S, V> {
         if self
             .validate_native_recipe(recipe, budget.as_deref().map(PassBudget::context))?
             .is_break()
+            || self.refuse_blocked_pending_writes()?.is_break()
         {
             return Ok(ControlFlow::Break(()));
         }
-        self.project.write_pending()?;
         let journal = self.project.journal();
         let capability = journal.register_native_producer(recipe.clone())?;
         let ControlFlow::Continue(loaded) = self.image(recipe.request.input)? else {
@@ -157,6 +157,11 @@ impl<S: Store, V: VersionControl> Operations<S, V> {
             checked.map_err(NativeProducerError::from)?;
             Self::validate_publication(budget)?;
         }
+        if precision_pass_host::commit_call_change().is_break() {
+            return Ok(ControlFlow::Break(()));
+        }
+        // A publication needs every recorded entry in the tree.
+        self.project.write_pending()?;
         tracing::debug!(
             phase = "candidate publication",
             "native production phase entered"
