@@ -1,0 +1,23 @@
+[package]
+name = "precision-no-follow"
+description = "Files and folders of a folder the user named, reached without following a link below it"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+thiserror.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+rustix = { workspace = true, features = ["fs"] }
+
+[target.'cfg(windows)'.dependencies]
+same-file.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

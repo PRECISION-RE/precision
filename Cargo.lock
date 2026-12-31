@@ -3840,6 +3840,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "precision-no-follow"
+version = "0.0.24"
+dependencies = [
+ "rustix",
+ "same-file",
+ "tempfile",
+ "thiserror",
+]
+
+[[package]]
 name = "precision-operations"
 version = "0.0.24"
 dependencies = [

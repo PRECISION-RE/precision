@@ -28,7 +28,7 @@ reason = "Wrappers over the POSIX system interface declared by libc."
 crate = "rustix"
 kind = "operating-system-interface"
 reason = "System-call wrappers, raw system calls on Linux."
-dependents = ["precision-project-format", "precision-transport"]
+dependents = ["precision-no-follow", "precision-project-format", "precision-transport"]
 
 [[binding]]
 crate = "winsafe"
@@ -60,6 +60,6 @@ dependents = ["precision-project-format", "precision-transport"]
 [[binding]]
 crate = "same-file"
 kind = "binding-user"
-reason = "Compares retained Windows file objects across atomic record publication, reaching winapi-util."
+reason = "Compares Windows file objects held by handle, at record publication and at a look without links, reaching winapi-util."
 replacement = "Stable file object identity comparisons in the standard library."
-dependents = ["precision-transport"]
+dependents = ["precision-no-follow", "precision-transport"]

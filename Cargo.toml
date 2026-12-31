@@ -114,6 +114,7 @@ precision-loader-object = { path = "rust/crates/precision-loader-object" }
 precision-mcp = { path = "rust/crates/precision-mcp" }
 precision-msvc = { path = "rust/crates/precision-msvc" }
 precision-msvc-pelite = { path = "rust/crates/precision-msvc-pelite" }
+precision-no-follow = { path = "rust/crates/precision-no-follow" }
 precision-operations = { path = "rust/crates/precision-operations" }
 precision-pass-host = { path = "rust/crates/precision-pass-host" }
 precision-project = { path = "rust/crates/precision-project" }
