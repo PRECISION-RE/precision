@@ -1,3 +1,4 @@
+mod address_remedy;
 mod application_error;
 mod merge_stage;
 

@@ -13,7 +13,7 @@ use precision_transport::{ExchangeError, TransportError};
 use precision_version_control::VersionControlError;
 use thiserror::Error;
 
-use super::MergeStage;
+use super::{MergeStage, address_remedy};
 
 const DAEMON_UNAVAILABLE: &str = "the daemon of the project cannot be used";
 
@@ -226,6 +226,11 @@ impl ApplicationError {
             )),
             Self::Project(ProjectError::Journal(error)) if error.is_store_layout_refusal() => {
                 Some(precision_api::constants::STORE_LAYOUT_REMEDY.to_owned())
+            }
+            Self::Daemon(error) => address_remedy::of_publisher(error).map(str::to_owned),
+            Self::HeldWithoutDaemon(error) => address_remedy::of_holder(error).map(str::to_owned),
+            Self::Call(CallFailure::NotSent(ExchangeError::NotConnected(error))) => {
+                address_remedy::of_client(error).map(str::to_owned)
             }
             _ => None,
         }

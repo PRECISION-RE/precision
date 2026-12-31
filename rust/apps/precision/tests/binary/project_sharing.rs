@@ -1,5 +1,6 @@
 //! Two interfaces must see the same project while a single local process owns it.
 
+use std::path::{Path, PathBuf};
 use std::process::Output;
 
 use precision_binary_model::InputIdentity;
@@ -241,11 +242,141 @@ async fn a_project_that_publishes_no_address_is_never_answered_by_another_one() 
         "{}",
         stderr(&refused)
     );
+    assert!(
+        stderr(&refused)
+            .contains("remedy: the program that holds the project publishes no address for this"),
+        "{}",
+        stderr(&refused)
+    );
     kept_session.finish().await;
     served_session.finish().await;
     let held_by_the_other = served.succeed(&["--mode", "direct", "status"]);
     let input = InputIdentity::of_content(&small_image()).to_string();
     assert!(!held_by_the_other.contains(&input), "{held_by_the_other}");
+}
+
+/// The record a killed daemon of `project` left below the chosen folder `folder`.
+fn record_left_by_a_daemon(project: &BinaryProject, folder: &Path) -> PathBuf {
+    let folders = || -> Vec<PathBuf> {
+        std::fs::read_dir(folder)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| path.is_dir())
+            .collect()
+    };
+    let before = folders();
+    let chosen = folder.to_string_lossy();
+    DaemonProcess::start(project, &["--endpoint-directory", &chosen]).kill();
+    let made: Vec<_> = folders()
+        .into_iter()
+        .filter(|path| !before.contains(path))
+        .collect();
+    assert_eq!(made.len(), 1, "{made:?}");
+    made[0].join("endpoint.json")
+}
+
+/// Refuses `status` in both ways to the daemon, each time with `words` and `remedy`.
+async fn assert_status_refused(
+    project: &BinaryProject,
+    folder: &[String; 2],
+    words: &str,
+    remedy: &str,
+) {
+    let holder = session_in(project, folder, &["--mode", "direct"]).await;
+    for arguments in [&["status"][..], &["--mode", "client", "status"]] {
+        let refused = run_in(project, folder, arguments);
+        assert!(!refused.status.success());
+        let said = stderr(&refused);
+        assert!(said.contains(words), "{said}");
+        assert!(said.contains(remedy), "{said}");
+    }
+    holder.finish().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_record_of_an_older_build_is_refused_with_the_step_that_replaces_it() {
+    let project = BinaryProject::new();
+    let folder = shared_folder(&project);
+    let record = record_left_by_a_daemon(&project, project.endpoint_folder());
+    let mut members: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&record).unwrap()).unwrap();
+    assert!(members.as_object_mut().unwrap().remove("project").is_some());
+    // The record is written over in place, which keeps the access list of a record.
+    std::fs::write(&record, serde_json::to_vec(&members).unwrap()).unwrap();
+
+    assert_status_refused(
+        &project,
+        &folder,
+        "names no project",
+        "remedy: stop any program that holds the project, then start its daemon again",
+    )
+    .await;
+
+    let daemon = DaemonProcess::start(&project, &[]);
+    project.succeed(&["--mode", "client", "status"]);
+    daemon.kill();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_record_moved_from_another_project_is_refused_with_the_step_that_replaces_it() {
+    let asked = BinaryProject::new();
+    let other = BinaryProject::new();
+    let folder = shared_folder(&asked);
+    let own = record_left_by_a_daemon(&asked, asked.endpoint_folder());
+    let moved = record_left_by_a_daemon(&other, asked.endpoint_folder());
+    // Written over in place, the record keeps the access list of a record of this account.
+    std::fs::write(&own, std::fs::read(moved).unwrap()).unwrap();
+
+    assert_status_refused(
+        &asked,
+        &folder,
+        "is the one of another project",
+        "remedy: stop any program that holds the project, then start its daemon again",
+    )
+    .await;
+}
+
+/// Opens the folder `path` to every account of the machine.
+fn open_to_others(path: &Path) {
+    #[cfg(windows)]
+    {
+        let changed = std::process::Command::new("icacls")
+            .arg(path)
+            .args(["/grant", "*S-1-1-0:(OI)(CI)F"])
+            .output()
+            .unwrap();
+        assert!(changed.status.success(), "{changed:?}");
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_folder_opened_to_others_is_refused_with_the_way_out_and_left_as_it_is() {
+    let project = BinaryProject::new();
+    let folder = shared_folder(&project);
+    let record = record_left_by_a_daemon(&project, project.endpoint_folder());
+    open_to_others(record.parent().unwrap());
+
+    assert_status_refused(
+        &project,
+        &folder,
+        "caused by:",
+        "remedy: stop any program that holds the project, then start it again with \
+         --endpoint-directory",
+    )
+    .await;
+
+    let refused = project.run(&["daemon"]);
+    assert!(!refused.status.success());
+    assert!(
+        stderr(&refused).contains("remedy: start this command with --endpoint-directory"),
+        "{}",
+        stderr(&refused)
+    );
 }
 
 #[test]
@@ -308,6 +439,11 @@ fn a_failed_automatic_bind_leaves_no_listener_or_writer_and_keeps_stdout_for_mcp
     assert!(!failure.status.success());
     assert_eq!(failure.stdout, b"");
     assert!(stderr(&failure).contains("daemon"), "{}", stderr(&failure));
+    assert!(
+        stderr(&failure).contains("remedy: start this command with --endpoint-directory"),
+        "{}",
+        stderr(&failure)
+    );
     assert_no_endpoint(&project);
     project.succeed(&["--mode", "direct", "status"]);
 }
