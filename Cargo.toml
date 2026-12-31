@@ -8,7 +8,7 @@ binary = "precision"
 manifest = "rust/apps/precision/Cargo.toml"
 
 [workspace.package]
-version = "0.0.24"
+version = "0.0.25"
 edition = "2024"
 rust-version = "1.101"
 license = "MIT"
