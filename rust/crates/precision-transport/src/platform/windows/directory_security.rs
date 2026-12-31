@@ -23,28 +23,25 @@ pub(crate) fn private_base() -> Option<PathBuf> {
     dirs::data_local_dir()
 }
 
-/// Creates and restricts each private directory before descending into it.
+/// Creates and restricts each private directory before descending into it, and keeps them pinned.
+///
+/// Below `private_root`, every level is private and the folder above the root is checked.
+/// Without a private root, `path` alone is private: the chosen folder above it is created when absent and not judged.
 pub(crate) fn prepare_directory(
     path: &Path,
     private_root: Option<&Path>,
 ) -> Result<Vec<File>, TransportError> {
-    let Some(root) = private_root else {
-        fs::create_dir_all(path).map_err(|source| TransportError::Directory {
-            path: path.to_path_buf(),
+    let account = current_account()?;
+    let mut guards = Vec::new();
+    if let Some(root) = private_root {
+        guards.push(checked_creation_parent(root, &account)?);
+    } else if let Some(chosen) = path.parent() {
+        fs::create_dir_all(chosen).map_err(|source| TransportError::Directory {
+            path: chosen.to_path_buf(),
             source,
         })?;
-        return Ok(Vec::new());
-    };
-    let account = current_account()?;
-    let parent = root
-        .parent()
-        .ok_or_else(|| TransportError::SecurityOwnerMismatch {
-            path: root.to_path_buf(),
-        })?;
-    let parent_guard = open_directory(parent, AccessRights::FileGenericRead)?;
-    verify_creation_parent(&parent_guard, parent, &account)?;
-    let mut guards = vec![parent_guard];
-    for level in levels(path, root) {
+    }
+    for level in levels(path, private_root.unwrap_or(path)) {
         let created = match fs::create_dir(level) {
             Ok(()) => true,
             Err(source) if source.kind() == io::ErrorKind::AlreadyExists => false,
@@ -55,38 +52,46 @@ pub(crate) fn prepare_directory(
                 });
             }
         };
-        let mut file = open_directory(
-            level,
-            AccessRights::FileGenericRead | AccessRights::WriteDac | AccessRights::WriteOwner,
-        )?;
-        refuse_reparse_point(&file, level)?;
-        if created {
-            restrict(&mut file, level, &account)?;
-        }
+        let file = if created {
+            claim_directory(level, &account)?
+        } else {
+            open_directory(level, AccessRights::FileGenericRead)?
+        };
         verify_record(&file, level)?;
         guards.push(file);
     }
     Ok(guards)
 }
 
-/// Pins and verifies the private directory tree before a client reads its record.
-pub(crate) fn guard_directory(path: &Path, root: &Path) -> Result<Vec<File>, TransportError> {
+/// Pins and verifies the private directories before a client reads the record in the last one.
+pub(crate) fn guard_directory(
+    path: &Path,
+    private_root: Option<&Path>,
+) -> Result<Vec<File>, TransportError> {
     let account = current_account()?;
-    let parent = root
-        .parent()
-        .ok_or_else(|| TransportError::SecurityOwnerMismatch {
-            path: root.to_path_buf(),
-        })?;
-    let parent_guard = open_directory(parent, AccessRights::FileGenericRead)?;
-    verify_creation_parent(&parent_guard, parent, &account)?;
-    let mut guards = vec![parent_guard];
-    for level in levels(path, root) {
+    let mut guards = Vec::new();
+    if let Some(root) = private_root {
+        guards.push(checked_creation_parent(root, &account)?);
+    }
+    for level in levels(path, private_root.unwrap_or(path)) {
         let file = open_directory(level, AccessRights::FileGenericRead)?;
         verify_owner(&file, level, &account, false)?;
         verify_record(&file, level)?;
         guards.push(file);
     }
     Ok(guards)
+}
+
+/// Pins and checks the folder above the private root `root`.
+fn checked_creation_parent(root: &Path, account: &AccountId) -> Result<File, TransportError> {
+    let parent = root
+        .parent()
+        .ok_or_else(|| TransportError::SecurityOwnerMismatch {
+            path: root.to_path_buf(),
+        })?;
+    let guard = open_directory(parent, AccessRights::FileGenericRead)?;
+    verify_creation_parent(&guard, parent, account)?;
+    Ok(guard)
 }
 
 /// Creates an independent private staging directory below the validated profile parent.
@@ -101,14 +106,55 @@ pub(crate) fn record_staging_directory() -> Result<RecordStagingDirectory, Trans
         .map_err(|source| TransportError::Directory { path: base, source })?;
     let mut staging = RecordStagingDirectory::new(staging);
     staging.retain(parent_guard);
-    let mut guard = open_directory(
-        staging.path(),
-        AccessRights::FileGenericRead | AccessRights::WriteDac | AccessRights::WriteOwner,
-    )?;
-    restrict(&mut guard, staging.path(), &account)?;
+    let guard = claim_directory(staging.path(), &account)?;
     verify_record(&guard, staging.path())?;
     staging.retain(guard);
     Ok(staging)
+}
+
+/// Gives the directory just made at `path` to `account` alone, and returns a handle on it.
+///
+/// The list is set first, since the owner of an object may always change its list.
+/// The right to set an owner comes with that list: a directory below a data disk does not inherit it.
+/// The owner is therefore set only when it is not the account yet.
+fn claim_directory(path: &Path, account: &AccountId) -> Result<File, TransportError> {
+    let mut file = open_directory(path, AccessRights::FileGenericRead | AccessRights::WriteDac)?;
+    refuse_reparse_point(&file, path)?;
+    set_access_list(&mut file, path, account)?;
+    match verify_owner(&file, path, account, false) {
+        Ok(()) => Ok(file),
+        Err(TransportError::SecurityOwnerMismatch { .. }) => {
+            let mut owned = open_directory(
+                path,
+                AccessRights::FileGenericRead | AccessRights::WriteDac | AccessRights::WriteOwner,
+            )?;
+            restrict(&mut owned, path, account)?;
+            Ok(owned)
+        }
+        Err(error) => Err(error),
+    }
+}
+
+/// Gives the object a list that admits `account` alone and inherits nothing.
+fn set_access_list(
+    file: &mut File,
+    path: &Path,
+    account: &AccountId,
+) -> Result<(), TransportError> {
+    let descriptor = user_descriptor(file, path, account)?;
+    SetSecurityInfo(
+        file,
+        SeObjectType::SE_FILE_OBJECT,
+        SecurityInformation::Dacl | SecurityInformation::ProtectedDacl,
+        None,
+        None,
+        descriptor.dacl(),
+        None,
+    )
+    .map_err(|source| TransportError::SecurityWrite {
+        path: path.to_path_buf(),
+        source,
+    })
 }
 
 fn levels<'a>(path: &'a Path, root: &Path) -> Vec<&'a Path> {

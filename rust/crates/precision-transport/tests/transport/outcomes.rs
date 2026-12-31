@@ -4,6 +4,8 @@ use precision_transport::{
     AccountId, EndpointClient, EndpointDirectory, EndpointName, EndpointRecord, TransportError,
 };
 
+use crate::support::{endpoint_in, record_folder};
+
 /// An account other than the one the tests run as.
 const OTHER_ACCOUNT: &str = "S-1-5-21-1-2-3-4242";
 
@@ -11,7 +13,7 @@ const OTHER_ACCOUNT: &str = "S-1-5-21-1-2-3-4242";
 async fn no_published_endpoint_means_no_daemon() {
     let directory = crate::support::private_directory();
 
-    let error = EndpointClient::connect(&EndpointDirectory::at(directory.path()))
+    let error = EndpointClient::connect(&endpoint_in(directory.path()))
         .await
         .unwrap_err();
 
@@ -30,10 +32,10 @@ async fn a_daemon_of_another_account_is_a_lock_held_by_another_account() {
         1,
     )
     .unwrap()
-    .publish(directory.path())
+    .publish(&record_folder(directory.path()))
     .unwrap();
 
-    let error = EndpointClient::connect(&EndpointDirectory::at(directory.path()))
+    let error = EndpointClient::connect(&endpoint_in(directory.path()))
         .await
         .unwrap_err();
 
@@ -52,10 +54,10 @@ async fn a_published_endpoint_nobody_answers_at_is_unreachable() {
         1,
     )
     .unwrap()
-    .publish(directory.path())
+    .publish(&record_folder(directory.path()))
     .unwrap();
 
-    let error = EndpointClient::connect(&EndpointDirectory::at(directory.path()))
+    let error = EndpointClient::connect(&endpoint_in(directory.path()))
         .await
         .unwrap_err();
 
@@ -92,8 +94,18 @@ async fn a_record_planted_in_the_project_tree_is_never_read() {
 #[tokio::test]
 async fn a_record_that_names_a_place_outside_the_endpoint_directory_is_refused() {
     let directory = crate::support::private_directory();
+    let folder = record_folder(directory.path());
+    // The content is replaced in a record that was published, which keeps the access list of a record.
+    EndpointRecord::new(
+        EndpointName::generate().unwrap(),
+        AccountId::current().unwrap(),
+        1,
+    )
+    .unwrap()
+    .publish(&folder)
+    .unwrap();
     std::fs::write(
-        EndpointRecord::path_in(directory.path()),
+        EndpointRecord::path_in(&folder),
         format!(
             r#"{{"name":"precision-../../elsewhere","nonce":"{}","account":"uid:1","process":1}}"#,
             "a".repeat(64)
@@ -101,7 +113,7 @@ async fn a_record_that_names_a_place_outside_the_endpoint_directory_is_refused()
     )
     .unwrap();
 
-    let error = EndpointClient::connect(&EndpointDirectory::at(directory.path()))
+    let error = EndpointClient::connect(&endpoint_in(directory.path()))
         .await
         .unwrap_err();
 
@@ -117,23 +129,30 @@ async fn a_record_that_names_a_place_outside_the_endpoint_directory_is_refused()
 async fn a_record_in_a_directory_others_can_enter_is_not_read() {
     use std::os::unix::fs::PermissionsExt;
 
-    let directory = crate::support::private_directory();
+    let chosen = crate::support::private_directory();
+    let of_project = record_folder(chosen.path());
     EndpointRecord::new(
         EndpointName::generate().unwrap(),
         AccountId::current().unwrap(),
         1,
     )
     .unwrap()
-    .publish(directory.path())
+    .publish(&of_project)
     .unwrap();
-    std::fs::set_permissions(directory.path(), std::fs::Permissions::from_mode(0o755)).unwrap();
 
-    let error = EndpointClient::connect(&EndpointDirectory::at(directory.path()))
-        .await
-        .unwrap_err();
+    for entered in [chosen.path(), of_project.as_path()] {
+        let opened = std::fs::Permissions::from_mode(0o755);
+        std::fs::set_permissions(entered, opened).unwrap();
 
-    assert!(
-        matches!(error, TransportError::DirectoryNotPrivate { .. }),
-        "{error:?}"
-    );
+        let error = EndpointClient::connect(&endpoint_in(chosen.path()))
+            .await
+            .unwrap_err();
+
+        assert!(
+            matches!(&error, TransportError::DirectoryNotPrivate { path } if path == entered),
+            "{error:?}"
+        );
+        let closed = std::fs::Permissions::from_mode(0o700);
+        std::fs::set_permissions(entered, closed).unwrap();
+    }
 }

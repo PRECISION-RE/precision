@@ -1,4 +1,5 @@
 use std::future::Future;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use bytes::Bytes;
@@ -34,7 +35,8 @@ use crate::platform;
 pub struct DaemonEndpoint {
     listener: Listener,
     record: Arc<EndpointRecord>,
-    directory: EndpointDirectory,
+    /// Where the record is, removed with the endpoint.
+    folder: PathBuf,
     #[cfg(windows)]
     _directory_guards: Vec<std::fs::File>,
     #[cfg(windows)]
@@ -74,7 +76,7 @@ impl DaemonEndpoint {
         Ok(Self {
             listener,
             record: Arc::new(record),
-            directory: directory.clone(),
+            folder: directory.path().to_path_buf(),
             #[cfg(windows)]
             _directory_guards: directory_guards,
             #[cfg(windows)]
@@ -191,7 +193,7 @@ impl Drop for DaemonEndpoint {
     fn drop(&mut self) {
         #[cfg(windows)]
         drop(self.record_guard.take());
-        if let Err(error) = EndpointRecord::remove(self.directory.path()) {
+        if let Err(error) = EndpointRecord::remove(&self.folder) {
             tracing::warn!(%error, "the endpoint record could not be removed");
         }
     }

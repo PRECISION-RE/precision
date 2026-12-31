@@ -13,8 +13,8 @@ fn private_directories_are_created_for_the_owner_without_relying_on_the_process_
     let base = tempfile::tempdir().unwrap();
     let root = base.path().join("precision");
     let directory = root.join("endpoints").join("project");
-    prepare_directory(&directory, Some(&root)).unwrap();
-    verify_directory(&directory, Some(&root)).unwrap();
+    prepare_directory(&directory, &root).unwrap();
+    verify_directory(&directory, &root).unwrap();
     for level in [&root, &root.join("endpoints"), &directory] {
         assert_eq!(
             level.metadata().unwrap().mode() & PERMISSION_BITS,
@@ -31,7 +31,7 @@ fn neither_side_trusts_or_repairs_a_shared_directory_before_inspecting_its_child
     fs::create_dir(&root).unwrap();
     fs::set_permissions(&root, fs::Permissions::from_mode(SHARED_MODE)).unwrap();
     for check in [verify_directory, prepare_directory] {
-        let refused = check(&directory, Some(&root));
+        let refused = check(&directory, &root);
         assert!(
             matches!(&refused, Err(TransportError::DirectoryNotPrivate { path }) if *path == root),
             "{refused:?}"
@@ -49,11 +49,11 @@ fn a_link_to_a_private_directory_is_not_a_private_level() {
     let base = tempfile::tempdir().unwrap();
     let root = base.path().join("precision");
     let other = base.path().join("other");
-    prepare_directory(&other, None).unwrap();
+    prepare_directory(&other, &other).unwrap();
     symlink(&other, &root).unwrap();
     let directory = root.join("endpoints").join("project");
     for check in [verify_directory, prepare_directory] {
-        let refused = check(&directory, Some(&root));
+        let refused = check(&directory, &root);
         assert!(
             matches!(&refused, Err(TransportError::DirectoryNotPrivate { path }) if *path == root),
             "{refused:?}"

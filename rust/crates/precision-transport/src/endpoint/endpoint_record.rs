@@ -219,7 +219,7 @@ impl EndpointRecord {
     /// # Errors
     ///
     /// [`TransportError::NoDaemon`] when no record is published.
-    /// [`TransportError::LockHeldByAnotherAccount`] when this account cannot read the record.
+    /// [`TransportError::LockHeldByAnotherAccount`] when this account cannot open the record.
     /// [`TransportError::RecordTooLarge`] when the record exceeds its size bound.
     /// [`TransportError::RecordNotJson`] when its JSON is invalid.
     /// [`TransportError::RecordNonceLengthMismatch`] when the encoded nonce has the wrong length.
@@ -227,17 +227,22 @@ impl EndpointRecord {
     /// [`TransportError::ReadRecord`] for other read failures.
     pub fn read(directory: &Path) -> Result<Self, TransportError> {
         let path = Self::path_in(directory);
-        let file = match fs::File::open(&path) {
-            Ok(file) => file,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                return Err(TransportError::NoDaemon { path });
-            }
-            Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
-                return Err(TransportError::LockHeldByAnotherAccount);
-            }
-            Err(source) => return Err(TransportError::ReadRecord { path, source }),
-        };
+        let file = fs::File::open(&path).map_err(|source| Self::refused_open(&path, source))?;
         Self::read_from(file, &path)
+    }
+
+    /// Why the record at `path` was not opened.
+    fn refused_open(path: &Path, source: io::Error) -> TransportError {
+        match source.kind() {
+            io::ErrorKind::NotFound => TransportError::NoDaemon {
+                path: path.to_path_buf(),
+            },
+            io::ErrorKind::PermissionDenied => TransportError::LockHeldByAnotherAccount,
+            _ => TransportError::ReadRecord {
+                path: path.to_path_buf(),
+                source,
+            },
+        }
     }
 
     /// Opens and verifies the private record before reading its nonce.
@@ -251,16 +256,7 @@ impl EndpointRecord {
             .share_mode(FILE_SHARE_READ)
             .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
             .open(&path)
-            .map_err(|source| {
-                if source.kind() == io::ErrorKind::NotFound {
-                    TransportError::NoDaemon { path: path.clone() }
-                } else {
-                    TransportError::ReadRecord {
-                        path: path.clone(),
-                        source,
-                    }
-                }
-            })?;
+            .map_err(|source| Self::refused_open(&path, source))?;
         crate::platform::verify_record(&file, &path)?;
         Self::read_from(file, &path)
     }

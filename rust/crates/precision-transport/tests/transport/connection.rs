@@ -6,14 +6,15 @@ use connectrpc::ConnectError;
 use precision_contract::precision::project::v1::{GetStatusRequest, ProjectServiceClient};
 use precision_transport::constants::IDENTITY_PATH;
 use precision_transport::{
-    AccountId, EndpointClient, EndpointDirectory, EndpointName, EndpointRecord, ExchangeError,
-    LocalTransport, TransportError,
+    AccountId, EndpointClient, EndpointName, EndpointRecord, ExchangeError, LocalTransport,
+    TransportError,
 };
 
 use crate::constants::{GIVE_UP_AFTER, RESTARTED_SEQUENCE, SECOND_COPY_WAIT};
 use crate::scripted_peer::{Script, ScriptedPeer};
 use crate::support::{
-    JOURNAL_SEQUENCE, RunningDaemon, config, endpoint_transport, journal_sequence,
+    JOURNAL_SEQUENCE, RunningDaemon, config, endpoint_in, endpoint_transport, journal_sequence,
+    record_folder,
 };
 
 /// The status over `transport`, as the answer or the failure the client gets.
@@ -43,7 +44,7 @@ fn publish_record(directory: &Path) -> EndpointRecord {
         1,
     )
     .unwrap();
-    record.publish(directory).unwrap();
+    record.publish(&record_folder(directory)).unwrap();
     record
 }
 
@@ -55,7 +56,7 @@ async fn refusal(script: Script) -> (TransportError, Vec<String>) {
 
     let error = tokio::time::timeout(
         GIVE_UP_AFTER,
-        EndpointClient::connect(&EndpointDirectory::at(directory.path())),
+        EndpointClient::connect(&endpoint_in(directory.path())),
     )
     .await
     .expect("the client is still waiting for a proof")
@@ -67,7 +68,7 @@ async fn refusal(script: Script) -> (TransportError, Vec<String>) {
 /// A daemon that served one request of a client, then stopped: the record it had and the client that stays.
 async fn served_then_stopped(directory: &Path) -> (EndpointRecord, LocalTransport) {
     let daemon = RunningDaemon::start(directory);
-    let record = EndpointRecord::read(directory).unwrap();
+    let record = EndpointRecord::read(endpoint_in(directory).path()).unwrap();
     let transport = endpoint_transport(directory).await;
     assert_eq!(
         journal_sequence(transport.clone()).await,
@@ -94,7 +95,9 @@ async fn a_record_left_behind_leads_to_a_stranger_that_gets_the_challenge_alone(
     let directory = crate::support::private_directory();
     let (record, transport) = served_then_stopped(directory.path()).await;
     // A killed daemon leaves its record.
-    record.publish(directory.path()).unwrap();
+    record
+        .publish(endpoint_in(directory.path()).path())
+        .unwrap();
     let stranger = ScriptedPeer::listen(directory.path(), record.name(), Script::Stranger).await;
 
     let outcome = status(&transport).await;

@@ -3,6 +3,8 @@
 //! The modules are gated with `cfg(test)` so that the test-code allowances of the lint configuration cover them.
 
 #[cfg(test)]
+mod chosen_folder;
+#[cfg(test)]
 mod connection;
 #[cfg(test)]
 mod constants;

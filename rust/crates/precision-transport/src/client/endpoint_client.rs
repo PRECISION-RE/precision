@@ -13,9 +13,8 @@ impl EndpointClient {
     /// Every connection the transport opens is proven by the daemon's nonce before a request goes over it.
     /// A lost connection leads back to the published record, so a restarted daemon is found and proven as a new one.
     ///
-    /// Default Windows directories and records must have a verified, user-only descriptor.
-    /// On Unix the directory of the record must be the user's alone.
-    /// On Windows the privacy of an explicit directory belongs to the caller.
+    /// On Windows the folder of the project and its record must admit the user alone, wherever that folder is.
+    /// On Unix the folder of the record and the folders above it that Precision or the caller chose are the user's alone.
     /// Requires a Tokio runtime.
     ///
     /// # Errors

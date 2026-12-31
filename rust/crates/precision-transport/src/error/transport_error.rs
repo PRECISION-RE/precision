@@ -23,6 +23,15 @@ pub enum TransportError {
         #[source]
         source: io::Error,
     },
+    /// The path of the project cannot be resolved, so the folder of its endpoint cannot be named.
+    #[error("could not resolve the project folder {}", path.display())]
+    ProjectPath {
+        /// The project.
+        path: PathBuf,
+        /// What the file system reported.
+        #[source]
+        source: io::Error,
+    },
     /// The directory of the endpoint exists but another account owns it or can enter it.
     #[error("the endpoint directory {} is not private to this account", path.display())]
     DirectoryNotPrivate {
@@ -190,7 +199,7 @@ pub enum TransportError {
         source: io::Error,
     },
     /// No endpoint is published: no daemon serves the project.
-    #[error("no daemon serves the project: no endpoint is published at {}", path.display())]
+    #[error("no daemon serves the project for this account: no endpoint is published at {}", path.display())]
     NoDaemon {
         /// The record that is absent.
         path: PathBuf,

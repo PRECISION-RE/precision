@@ -85,7 +85,10 @@ pub(crate) struct GlobalArguments {
     /// What the layers of the configuration give, filled in after the command line is read.
     #[arg(skip)]
     pub settings: Settings,
-    /// Daemon discovery directory; defaults to the user's project-specific private location.
+    /// Folder a daemon publishes its address under, in a private folder of its own for each project.
+    /// The commands and the MCP server of a project take the same one.
+    /// On Unix no other account may enter it.
+    /// Defaults to a private location of the user.
     #[arg(long, global = true, env = "PRECISION_ENDPOINT_DIRECTORY")]
     pub endpoint_directory: Option<PathBuf>,
     /// Aborts the process at the cut point of this name, to test the recovery.
@@ -100,14 +103,14 @@ pub(crate) struct GlobalArguments {
 }
 
 impl GlobalArguments {
-    /// The directory where a daemon of the project publishes its endpoint.
+    /// The folder where a daemon of the project publishes its endpoint.
     ///
     /// # Errors
     ///
     /// [`ApplicationError::Daemon`] when the private location or canonical project path cannot be resolved.
     pub(crate) fn endpoint_directory(&self) -> Result<EndpointDirectory, ApplicationError> {
         match &self.endpoint_directory {
-            Some(path) => Ok(EndpointDirectory::at(path)),
+            Some(path) => Ok(EndpointDirectory::chosen(path, &self.project)?),
             None => Ok(EndpointDirectory::of_project(&self.project)?),
         }
     }

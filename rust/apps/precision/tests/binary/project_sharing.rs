@@ -1,5 +1,9 @@
 //! Two interfaces must see the same project while a single local process owns it.
 
+use std::process::Output;
+
+use precision_binary_model::InputIdentity;
+use precision_fixtures::small_image;
 use serde_json::json;
 
 use crate::support::{
@@ -137,6 +141,163 @@ async fn explicit_direct_mode_keeps_the_writer_private() {
     );
     session.finish().await;
     project.succeed(&["--mode", "direct", "status"]);
+}
+
+/// The option that names the folder `project` publishes in, for another project to publish in it too.
+fn shared_folder(project: &BinaryProject) -> [String; 2] {
+    [
+        String::from("--endpoint-directory"),
+        project.endpoint_folder().to_string_lossy().into_owned(),
+    ]
+}
+
+fn run_in(project: &BinaryProject, folder: &[String; 2], arguments: &[&str]) -> Output {
+    let mut all: Vec<&str> = folder.iter().map(String::as_str).collect();
+    all.extend_from_slice(arguments);
+    project.run(&all)
+}
+
+async fn session_in(
+    project: &BinaryProject,
+    folder: &[String; 2],
+    arguments: &[&str],
+) -> McpSession {
+    let mut all: Vec<&str> = folder.iter().map(String::as_str).collect();
+    all.extend_from_slice(arguments);
+    McpSession::start(project, &all).await
+}
+
+/// The input a load names, loaded into `project` by a command that uses `folder`.
+fn load_in(project: &BinaryProject, folder: &[String; 2]) -> String {
+    let image = project.small_image_path();
+    let loaded = run_in(
+        project,
+        folder,
+        &["load", "--path", &image.to_string_lossy()],
+    );
+    assert!(loaded.status.success(), "{}", stderr(&loaded));
+    let answer: serde_json::Value = serde_json::from_slice(&loaded.stdout).unwrap();
+    answer["input"].as_str().unwrap().to_owned()
+}
+
+fn status_in(project: &BinaryProject, folder: &[String; 2]) -> String {
+    let status = run_in(project, folder, &["--mode", "client", "status"]);
+    assert!(status.status.success(), "{}", stderr(&status));
+    String::from_utf8(status.stdout).unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_chosen_folder_serves_two_projects_and_each_command_reaches_its_own() {
+    let first = BinaryProject::new();
+    let second = BinaryProject::new();
+    let unserved = BinaryProject::new();
+    let folder = shared_folder(&first);
+    let first_session = session_in(&first, &folder, &[]).await;
+    let second_session = session_in(&second, &folder, &[]).await;
+
+    let input = load_in(&second, &folder);
+    assert!(status_in(&second, &folder).contains(&input));
+    assert!(!status_in(&first, &folder).contains(&input));
+    let refused = run_in(&unserved, &folder, &["--mode", "client", "status"]);
+    assert!(!refused.status.success());
+    assert!(
+        stderr(&refused).contains("no daemon serves the project"),
+        "{}",
+        stderr(&refused)
+    );
+
+    second_session.finish().await;
+    first_session.finish().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_project_that_publishes_no_address_is_never_answered_by_another_one() {
+    let served = BinaryProject::new();
+    let kept = BinaryProject::new();
+    let folder = shared_folder(&served);
+    let served_session = session_in(&served, &folder, &[]).await;
+    let kept_session = session_in(&kept, &folder, &["--mode", "direct"]).await;
+
+    let image = kept.small_image_path();
+    let refused = run_in(
+        &kept,
+        &folder,
+        &["load", "--path", &image.to_string_lossy()],
+    );
+
+    assert!(
+        !refused.status.success(),
+        "{}",
+        String::from_utf8_lossy(&refused.stdout)
+    );
+    assert_eq!(refused.stdout, b"");
+    assert!(
+        stderr(&refused).contains("another process holds the project"),
+        "{}",
+        stderr(&refused)
+    );
+    assert!(
+        stderr(&refused).contains("no daemon serves the project"),
+        "{}",
+        stderr(&refused)
+    );
+    kept_session.finish().await;
+    served_session.finish().await;
+    let held_by_the_other = served.succeed(&["--mode", "direct", "status"]);
+    let input = InputIdentity::of_content(&small_image()).to_string();
+    assert!(!held_by_the_other.contains(&input), "{held_by_the_other}");
+}
+
+#[test]
+fn a_relative_chosen_folder_is_read_from_where_each_command_runs() {
+    let project = BinaryProject::new();
+    let here = project.endpoint_folder();
+    let relative = ["--endpoint-directory", "relative"];
+    let status = [relative[0], relative[1], "--mode", "client", "status"];
+    let daemon = DaemonProcess::start_from(&project, here, &relative);
+
+    let reached = project.command(&status).current_dir(here).output().unwrap();
+    let elsewhere = project
+        .command(&status)
+        .current_dir(project.root())
+        .output()
+        .unwrap();
+    daemon.kill();
+
+    assert!(reached.status.success(), "{}", stderr(&reached));
+    assert!(!elsewhere.status.success());
+    assert!(
+        stderr(&elsewhere).contains("no daemon serves the project"),
+        "{}",
+        stderr(&elsewhere)
+    );
+}
+
+#[test]
+fn the_folder_of_the_project_chosen_for_its_address_serves_and_keeps_its_files() {
+    let project = BinaryProject::new();
+    let input = project.load_small_image();
+    let before = project.git(&["status", "--porcelain"]);
+    let own = project.root().to_string_lossy().into_owned();
+    let daemon = DaemonProcess::start(&project, &["--endpoint-directory", &own]);
+
+    let status = project.succeed(&["--endpoint-directory", &own, "--mode", "client", "status"]);
+    daemon.kill();
+
+    assert!(status.contains(&input), "{status}");
+    let after = project.git(&["status", "--porcelain"]);
+    // What appears is the address folder alone, named by the 64 hexadecimal digits of the project key.
+    let other_changes: Vec<_> = after
+        .lines()
+        .filter(|line| !before.lines().any(|known| known == *line))
+        .filter(|line| {
+            !line.strip_prefix("?? ").is_some_and(|name| {
+                name.len() > 64 && name.chars().take(64).all(|digit| digit.is_ascii_hexdigit())
+            })
+        })
+        .collect();
+    assert!(other_changes.is_empty(), "{after}");
+    assert_eq!(project.git(&["diff", "--stat"]), "");
 }
 
 #[test]

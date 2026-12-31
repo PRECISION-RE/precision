@@ -2,9 +2,11 @@
 
 use std::time::Duration;
 
-use precision_transport::{EndpointClient, EndpointDirectory, EndpointRecord, TransportError};
+use precision_transport::{EndpointClient, EndpointRecord, TransportError};
 
-use crate::support::{JOURNAL_SEQUENCE, RunningDaemon, endpoint_transport, journal_sequence};
+use crate::support::{
+    JOURNAL_SEQUENCE, RunningDaemon, endpoint_in, endpoint_transport, journal_sequence,
+};
 
 #[tokio::test]
 async fn a_daemon_that_stopped_leaves_no_record_and_no_endpoint() {
@@ -17,10 +19,9 @@ async fn a_daemon_that_stopped_leaves_no_record_and_no_endpoint() {
 
     daemon.stop().await;
 
-    assert!(!EndpointRecord::path_in(directory.path()).exists());
-    let error = EndpointClient::connect(&EndpointDirectory::at(directory.path()))
-        .await
-        .unwrap_err();
+    let of_project = endpoint_in(directory.path());
+    assert!(!EndpointRecord::path_in(of_project.path()).exists());
+    let error = EndpointClient::connect(&of_project).await.unwrap_err();
     assert!(
         matches!(error, TransportError::NoDaemon { .. }),
         "{error:?}"

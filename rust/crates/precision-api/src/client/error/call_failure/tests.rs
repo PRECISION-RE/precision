@@ -18,7 +18,7 @@ fn a_request_that_never_left_says_so_once_with_its_cause() {
     assert_eq!(failure.code(), "unavailable");
     assert_eq!(
         failure.account().unwrap(),
-        "the request was not sent: no daemon serves the project: no endpoint is published at endpoint.json"
+        "the request was not sent: no daemon serves the project for this account: no endpoint is published at endpoint.json"
     );
 }
 

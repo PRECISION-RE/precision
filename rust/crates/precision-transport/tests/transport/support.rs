@@ -1,6 +1,6 @@
 //! A small service, a running daemon endpoint and the clients the tests call it with.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use bytes::Bytes;
 use connectrpc::client::{ClientConfig, ClientTransport, full_body};
@@ -32,6 +32,18 @@ pub(crate) fn private_directory() -> tempfile::TempDir {
         builder.permissions(std::fs::Permissions::from_mode(OWNER_ONLY_DIRECTORY_MODE));
     }
     builder.tempdir().unwrap()
+}
+
+/// The folder of a project kept in the chosen folder `folder`, which stands for the project too.
+pub(crate) fn endpoint_in(folder: &Path) -> EndpointDirectory {
+    EndpointDirectory::chosen(folder, folder).unwrap()
+}
+
+/// The folder of the record of [`endpoint_in`], made as a daemon makes it before it publishes.
+pub(crate) fn record_folder(folder: &Path) -> PathBuf {
+    let directory = endpoint_in(folder);
+    directory.prepare().unwrap();
+    directory.path().to_path_buf()
 }
 
 /// Journal sequence the status handler answers.
@@ -100,7 +112,7 @@ pub(crate) struct RunningDaemon {
 impl RunningDaemon {
     /// Binds the endpoint, publishes it, and serves until [`RunningDaemon::stop`].
     pub(crate) fn start(directory: &Path) -> Self {
-        Self::start_in(&EndpointDirectory::at(directory))
+        Self::start_in(&endpoint_in(directory))
     }
 
     /// Binds the endpoint, publishes it in `directory`, and serves until [`RunningDaemon::stop`].
@@ -110,10 +122,12 @@ impl RunningDaemon {
 
     /// [`RunningDaemon::start`] for a daemon whose status answers `journal_sequence`.
     pub(crate) fn start_answering(directory: &Path, journal_sequence: u64) -> Self {
-        Self::serve(
-            &EndpointDirectory::at(directory),
-            service_answering(journal_sequence),
-        )
+        Self::start_answering_in(&endpoint_in(directory), journal_sequence)
+    }
+
+    /// [`RunningDaemon::start_in`] for a daemon whose status answers `journal_sequence`.
+    pub(crate) fn start_answering_in(directory: &EndpointDirectory, journal_sequence: u64) -> Self {
+        Self::serve(directory, service_answering(journal_sequence))
     }
 
     fn serve(directory: &EndpointDirectory, served: ConnectRpcService<Router>) -> Self {
@@ -154,7 +168,7 @@ impl Drop for RunningDaemon {
 
 /// A transport to the daemon whose record is published in `directory`.
 pub(crate) async fn endpoint_transport(directory: &Path) -> LocalTransport {
-    EndpointClient::connect(&EndpointDirectory::at(directory))
+    EndpointClient::connect(&endpoint_in(directory))
         .await
         .unwrap()
 }

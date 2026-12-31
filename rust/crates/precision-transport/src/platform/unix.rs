@@ -58,17 +58,14 @@ pub(crate) fn private_base() -> Option<PathBuf> {
 }
 
 /// Creates new endpoint directories for the owner and checks existing ones without changing their permissions.
-/// Explicit locations must belong to the current user and exclude group and other access.
+/// Each level from `root` to `path` must belong to the current user and exclude group and other access.
 ///
 /// # Errors
 ///
 /// [`TransportError::Directory`] when a directory cannot be created or inspected.
 /// [`TransportError::DirectoryNotPrivate`] when ownership or permissions admit another user.
-pub(crate) fn prepare_directory(
-    path: &Path,
-    private_root: Option<&Path>,
-) -> Result<(), TransportError> {
-    for level in private_levels(path, private_root) {
+pub(crate) fn prepare_directory(path: &Path, root: &Path) -> Result<(), TransportError> {
+    for level in private_levels(path, root) {
         fs::DirBuilder::new()
             .recursive(true)
             .mode(OWNER_ONLY_DIRECTORY_MODE)
@@ -83,11 +80,7 @@ pub(crate) fn prepare_directory(
 }
 
 /// Visit the trusted parent first. Never look through a rejected level to inspect a child.
-fn private_levels<'a>(
-    path: &'a Path,
-    private_root: Option<&Path>,
-) -> impl Iterator<Item = &'a Path> {
-    let root = private_root.unwrap_or(path);
+fn private_levels<'a>(path: &'a Path, root: &Path) -> impl Iterator<Item = &'a Path> {
     path.ancestors()
         .take_while(|level| level.starts_with(root))
         .collect::<Vec<_>>()
@@ -95,19 +88,15 @@ fn private_levels<'a>(
         .rev()
 }
 
-/// Checks, before a client reads the record, that the directory and each level of the default tree above it are
-/// the user's alone.
+/// Checks, before a client reads the record, that each level from `root` to `path` is the user's alone.
 /// Nothing is created nor changed.
 ///
 /// # Errors
 ///
 /// [`TransportError::Directory`] when a directory cannot be inspected.
 /// [`TransportError::DirectoryNotPrivate`] when ownership or permissions admit another user.
-pub(crate) fn verify_directory(
-    path: &Path,
-    private_root: Option<&Path>,
-) -> Result<(), TransportError> {
-    for level in private_levels(path, private_root) {
+pub(crate) fn verify_directory(path: &Path, root: &Path) -> Result<(), TransportError> {
+    for level in private_levels(path, root) {
         require_private(level)?;
     }
     Ok(())

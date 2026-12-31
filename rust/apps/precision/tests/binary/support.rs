@@ -129,6 +129,11 @@ impl BinaryProject {
         builder.tempdir().unwrap()
     }
 
+    /// The folder the commands of this project are told to publish and read addresses in.
+    pub(crate) fn endpoint_folder(&self) -> &Path {
+        self.endpoints.path()
+    }
+
     /// Replaces the configuration file the commands of this project read, which is empty at first.
     pub(crate) fn write_configuration(&self, text: &str) {
         fs::write(&self.configuration, text).unwrap();
@@ -333,7 +338,20 @@ impl DaemonProcess {
         extra: &[&str],
         environment: &[(&str, &str)],
     ) -> Self {
-        let mut daemon = Self::launch(project, extra, environment);
+        Self::started(project, Self::launch(project, extra, environment, None))
+    }
+
+    /// Starts the daemon like [`Self::start`] from `working_directory`.
+    pub(crate) fn start_from(
+        project: &BinaryProject,
+        working_directory: &Path,
+        extra: &[&str],
+    ) -> Self {
+        let daemon = Self::launch(project, extra, &[], Some(working_directory));
+        Self::started(project, daemon)
+    }
+
+    fn started(project: &BinaryProject, mut daemon: Self) -> Self {
         if daemon.startup_line.is_empty() {
             let status = daemon.terminate().unwrap();
             let diagnostics = daemon.read_stderr();
@@ -349,7 +367,7 @@ impl DaemonProcess {
     /// Requires actual pre-bind native abort rather than ordinary startup or killed execution.
     #[cfg(feature = "fault-injection")]
     pub(crate) fn abort_before_binding(project: &BinaryProject, extra: &[&str]) -> DaemonAbort {
-        let mut daemon = Self::launch(project, extra, &[]);
+        let mut daemon = Self::launch(project, extra, &[], None);
         if !daemon.ended_by_itself() {
             let status = daemon.terminate().unwrap();
             let diagnostics = daemon.read_stderr();
@@ -369,11 +387,19 @@ impl DaemonProcess {
         abort
     }
 
-    fn launch(project: &BinaryProject, extra: &[&str], environment: &[(&str, &str)]) -> Self {
+    fn launch(
+        project: &BinaryProject,
+        extra: &[&str],
+        environment: &[(&str, &str)],
+        working_directory: Option<&Path>,
+    ) -> Self {
         let mut arguments = vec!["daemon"];
         arguments.extend_from_slice(extra);
-        let child = project
-            .command(&arguments)
+        let mut command = project.command(&arguments);
+        if let Some(directory) = working_directory {
+            command.current_dir(directory);
+        }
+        let child = command
             .envs(environment.iter().copied())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())

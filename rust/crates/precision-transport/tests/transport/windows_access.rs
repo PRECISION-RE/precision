@@ -21,8 +21,10 @@ use precision_transport::{
 };
 
 use crate::constants::{ADMINISTRATORS, BROAD_GROUPS, GIVE_UP_AFTER, LOCAL_SYSTEM};
-use crate::support::endpoint_transport;
-use crate::support::{JOURNAL_SEQUENCE, RunningDaemon, journal_sequence};
+use crate::support::{
+    JOURNAL_SEQUENCE, RunningDaemon, endpoint_in, endpoint_transport, journal_sequence,
+    record_folder,
+};
 
 /// Start console probes without creating a visible console window.
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -279,9 +281,17 @@ async fn a_secure_reused_directory_publishes_an_exclusive_record() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_client_refuses_foreign_directory_and_record_access() {
-    for grant_on_record in [false, true] {
+    for (grant_on_record, in_chosen_folder) in
+        [(false, false), (true, false), (false, true), (true, true)]
+    {
         let project = tempfile::tempdir().unwrap();
-        let directory = EndpointDirectory::of_project(project.path()).unwrap();
+        let chosen = tempfile::tempdir().unwrap();
+        let directory = if in_chosen_folder {
+            EndpointDirectory::chosen(chosen.path(), project.path())
+        } else {
+            EndpointDirectory::of_project(project.path())
+        }
+        .unwrap();
         let endpoint = DaemonEndpoint::bind(&directory).unwrap();
         let granted = if grant_on_record {
             directory.path().join("endpoint.json")
@@ -305,6 +315,64 @@ async fn a_client_refuses_foreign_directory_and_record_access() {
         drop(endpoint);
         std::fs::remove_dir_all(directory.path()).unwrap();
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_chosen_folder_open_to_others_holds_a_folder_of_the_user_alone_and_keeps_its_list() {
+    let parent = tempfile::tempdir().unwrap();
+    let chosen = parent.path().join("chosen");
+    std::fs::create_dir(&chosen).unwrap();
+    add_foreign_grant(&chosen);
+    let project = tempfile::tempdir().unwrap();
+    let directory = EndpointDirectory::chosen(&chosen, project.path()).unwrap();
+    let lists = || [directory_acl(parent.path()), directory_acl(&chosen)];
+    let before = lists();
+
+    let daemon = RunningDaemon::start_in(&directory);
+    let transport = EndpointClient::connect(&directory).await.unwrap();
+    assert_eq!(journal_sequence(transport).await, Some(JOURNAL_SEQUENCE));
+
+    let user = user_of_whoami();
+    assert_user_exclusive(directory.path(), &user);
+    assert_user_exclusive(&directory.path().join("endpoint.json"), &user);
+    daemon.stop().await;
+    assert_eq!(lists(), before);
+}
+
+/// Changes the access list of `path` with `icacls`, which shares no code with Precision.
+fn icacls(path: &Path, arguments: &[&str]) {
+    let changed = Command::new("icacls")
+        .creation_flags(CREATE_NO_WINDOW)
+        .arg(path)
+        .args(arguments)
+        .output()
+        .expect("icacls must be available");
+    assert!(changed.status.success(), "{changed:?}");
+}
+
+/// Such is the ordinary list of a data disk: its folders may be modified, and their owner cannot be set.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_chosen_folder_the_account_may_modify_and_not_control_serves() {
+    let parent = tempfile::tempdir().unwrap();
+    let chosen = parent.path().join("chosen");
+    std::fs::create_dir(&chosen).unwrap();
+    let user = user_of_whoami();
+    icacls(
+        &chosen,
+        &["/inheritance:r", "/grant:r", &format!("*{user}:(OI)(CI)M")],
+    );
+    let project = tempfile::tempdir().unwrap();
+    let directory = EndpointDirectory::chosen(&chosen, project.path()).unwrap();
+    let before = directory_acl(&chosen);
+
+    for _run in ["first", "second"] {
+        let daemon = RunningDaemon::start_in(&directory);
+        let transport = EndpointClient::connect(&directory).await.unwrap();
+        assert_eq!(journal_sequence(transport).await, Some(JOURNAL_SEQUENCE));
+        assert_user_exclusive(directory.path(), &user);
+        daemon.stop().await;
+    }
+    assert_eq!(directory_acl(&chosen), before);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -386,7 +454,7 @@ async fn a_serving_daemon_pins_its_private_directory_against_replacement() {
 #[tokio::test(flavor = "multi_thread")]
 async fn the_first_instance_has_the_owner_the_protected_list_and_the_label_the_decision_records() {
     let directory = tempfile::tempdir().unwrap();
-    let endpoint = DaemonEndpoint::bind(&EndpointDirectory::at(directory.path())).unwrap();
+    let endpoint = DaemonEndpoint::bind(&endpoint_in(directory.path())).unwrap();
     let user = user_of_whoami();
 
     let lines = acl_of(endpoint.record().name().as_str());
@@ -399,7 +467,7 @@ async fn the_first_instance_has_the_owner_the_protected_list_and_the_label_the_d
 async fn a_later_instance_has_the_same_access_control() {
     let directory = tempfile::tempdir().unwrap();
     let daemon = RunningDaemon::start(directory.path());
-    let record = precision_transport::EndpointRecord::read(directory.path()).unwrap();
+    let record = EndpointRecord::read(endpoint_in(directory.path()).path()).unwrap();
     // A call makes the listener accept, which creates a later instance of the pipe.
     assert_eq!(
         journal_sequence(endpoint_transport(directory.path()).await).await,
@@ -417,7 +485,7 @@ async fn a_later_instance_has_the_same_access_control() {
 async fn the_owner_cannot_change_the_descriptor_or_delete_the_pipe() {
     let directory = tempfile::tempdir().unwrap();
     let daemon = RunningDaemon::start(directory.path());
-    let record = precision_transport::EndpointRecord::read(directory.path()).unwrap();
+    let record = EndpointRecord::read(endpoint_in(directory.path()).path()).unwrap();
 
     let probes = run_tool("accessprobe.ps1", &["-Name", record.name().as_str()]);
     daemon.stop().await;
@@ -609,7 +677,7 @@ fn invalid_integrity_sid_reports_acquisition_failure_without_a_child() {
 async fn a_client_of_medium_integrity_is_admitted_and_one_of_low_integrity_is_refused() {
     let directory = tempfile::tempdir().unwrap();
     let daemon = RunningDaemon::start(directory.path());
-    let record = precision_transport::EndpointRecord::read(directory.path()).unwrap();
+    let record = EndpointRecord::read(endpoint_in(directory.path()).path()).unwrap();
 
     let assertions = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let medium = client_outcome(record.name().as_str(), MEDIUM_INTEGRITY);
@@ -679,7 +747,7 @@ async fn a_stranger_on_the_pipe_cannot_act_as_the_client_that_reaches_it() {
         1,
     )
     .unwrap();
-    record.publish(directory.path()).unwrap();
+    record.publish(&record_folder(directory.path())).unwrap();
     let mut stranger = tokio::process::Command::new("powershell.exe")
         .creation_flags(CREATE_NO_WINDOW)
         .stdin(Stdio::null())
@@ -699,7 +767,7 @@ async fn a_stranger_on_the_pipe_cannot_act_as_the_client_that_reaches_it() {
         .unwrap();
     assert_eq!(listening.as_deref(), Some("listening"), "{stranger:?}");
 
-    let refused = EndpointClient::connect(&EndpointDirectory::at(directory.path())).await;
+    let refused = EndpointClient::connect(&endpoint_in(directory.path())).await;
 
     let level = tokio::time::timeout(GIVE_UP_AFTER, report.next_line())
         .await

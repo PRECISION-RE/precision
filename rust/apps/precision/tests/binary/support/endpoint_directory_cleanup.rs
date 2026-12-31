@@ -51,10 +51,10 @@ mod tests {
     #[test]
     fn an_unwinding_assertion_removes_only_the_owned_endpoint_directory() {
         let parent = tempfile::tempdir().unwrap();
-        let path = parent.path().join("endpoint");
         let sibling = parent.path().join("sibling");
         fs::write(&sibling, b"retained").unwrap();
-        let directory = EndpointDirectory::at(&path);
+        let directory = EndpointDirectory::chosen(parent.path(), parent.path()).unwrap();
+        let path = directory.path().to_path_buf();
         let outcome = std::panic::catch_unwind(|| {
             let _cleanup = EndpointDirectoryCleanup::new(&directory);
             fs::create_dir(&path).unwrap();
