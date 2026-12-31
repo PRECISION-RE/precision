@@ -426,6 +426,20 @@ pub enum JournalError {
         #[source]
         source: precision_error_cause::Cause<Box<JournalError>>,
     },
+    /// The entry of the command is recorded and in the tree, and the store did not confirm that it is written.
+    #[error(
+        "the command is recorded as entry {sequence} and its files are written, but the store did not confirm it; \
+         do not give it again"
+    )]
+    Unconfirmed {
+        /// The entry that may still count as pending when the store is opened again.
+        sequence: Sequence,
+        /// Whether the store must be reopened before it is used again.
+        reopen: bool,
+        /// Why the store did not confirm it.
+        #[source]
+        source: precision_error_cause::Cause<Box<JournalError>>,
+    },
     /// A choice between two versions stopped after some of the files were written.
     #[error(
         "the choice stopped before every file was written; versions already set aside are kept as {}",
@@ -659,6 +673,7 @@ impl JournalError {
                 source: CommitError::Backend(_),
                 ..
             } | Self::Store(StoreError::ReopenRequired)
+                | Self::Unconfirmed { reopen: true, .. }
         )
     }
 

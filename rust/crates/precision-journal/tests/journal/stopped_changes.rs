@@ -6,13 +6,17 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use precision_claims::SourceClass;
-use precision_cut_points::CutAt;
+use precision_cut_points::{CutAt, CutHook, CutInterrupt, CutPoint};
 use precision_journal::constants::JOURNAL_COMMITTED_BEFORE_MATERIALIZATION;
 use precision_journal::{DivergenceChoice, JournalError, RecoveryConflict, Sequence};
 use precision_project_format::EntityFile;
 use precision_resource_bounds::ResourceBounds;
+use precision_store_redb::PowerCutDisk;
 
-use crate::common::{Project, assert_request, element, name_claim, record, revision};
+use crate::common::{
+    Project, assert_request, element, journal_on_power_cut_disk, name_claim, path_in, record,
+    revision,
+};
 
 /// Address of the entity the tests change.
 const ADDRESS: u64 = 0x1000;
@@ -409,5 +413,41 @@ fn a_file_above_the_bound_names_the_ways_out() {
         for part in ["move it", "project-file-size"] {
             assert!(message.contains(part), "{part}: {message}");
         }
+    }
+}
+
+/// Cuts the power of the store once the entry is committed, and lets the command go on.
+#[derive(Debug)]
+struct PowerCutAfterCommit(PowerCutDisk);
+
+impl CutHook for PowerCutAfterCommit {
+    fn reached(&self, point: CutPoint) -> Result<(), CutInterrupt> {
+        if point == JOURNAL_COMMITTED_BEFORE_MATERIALIZATION {
+            self.0.cut_power_at_operation(self.0.operations());
+        }
+        Ok(())
+    }
+}
+
+#[test]
+fn a_written_entry_the_store_does_not_confirm_is_told_as_recorded() {
+    let disk = PowerCutDisk::new();
+    let directory = tempfile::tempdir().unwrap();
+    let journal = journal_on_power_cut_disk(&disk, &directory)
+        .with_cut_hook(Arc::new(PowerCutAfterCommit(disk.clone())));
+
+    let error = journal
+        .append(&assert_request(&[name_claim(
+            ADDRESS,
+            "first",
+            SourceClass::HumanDecision,
+        )]))
+        .unwrap_err();
+
+    assert!(path_in(&directory, ADDRESS).exists());
+    assert!(error.requires_store_reopen(), "{error:?}");
+    let message = chain(&error);
+    for part in ["recorded as entry 1", "do not give it again"] {
+        assert!(message.contains(part), "{part}: {message}");
     }
 }

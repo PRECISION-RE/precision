@@ -51,6 +51,7 @@ impl<S: Store> Journal<S> {
     /// [`JournalError::CommitUncertain`] when the commit fails (the entry may be durable; reopen the project),
     /// [`JournalError::Unwritten`] when the entry is recorded and a file cannot be written, with the cause:
     /// a file that another program holds, or one that changed since the entry was made.
+    /// [`JournalError::Unconfirmed`] when the entry is recorded and written and the store does not confirm it.
     /// [`JournalError::PendingEntry`] when an earlier entry still cannot be written, so this one is not recorded.
     /// The errors of the store.
     /// [`JournalError::AnalysisViewChanged`] preserves both stamps for a changed examined view.
@@ -371,7 +372,13 @@ impl<S: Store> Journal<S> {
         cut!(self, JOURNAL_COMMITTED_BEFORE_MATERIALIZATION);
         self.materialize(&entry, wait)
             .map_err(|source| Self::unwritten(sequence, source))?;
-        self.mark_materialized(sequence)?;
+        // The entry is durable and its files are written: a failure from here on says so.
+        self.mark_materialized(sequence)
+            .map_err(|source| JournalError::Unconfirmed {
+                sequence,
+                reopen: source.requires_store_reopen(),
+                source: Box::new(source).into(),
+            })?;
         self.announce(&entry);
         Ok(ControlFlow::Continue(AppendOutcome::Committed { sequence }))
     }
@@ -382,12 +389,15 @@ impl<S: Store> Journal<S> {
     /// The entry then commits as pending, and materialization and recovery read the file again before any write.
     fn check_pre_images(&self, entry: &JournalEntry) -> Result<(), JournalError> {
         for changed in changed_files(entry)? {
-            let found = match self.digest_outside(changed.file, &[changed.before, changed.after]) {
+            let found = match self.digest_outside(changed.file, &[changed.after]) {
                 Ok(found) => found,
                 Err(JournalError::PhysicalFileRead { .. }) => continue,
                 Err(error) => return Err(error),
             };
-            if let Some(found) = found {
+            let Some(found) = found else {
+                continue;
+            };
+            if found != changed.before {
                 return Err(JournalError::PreImageDiverged(Box::new(
                     PreImageDivergence {
                         sequence: entry.sequence(),
