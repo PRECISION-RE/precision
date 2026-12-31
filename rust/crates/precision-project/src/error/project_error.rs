@@ -86,11 +86,33 @@ pub enum ProjectError {
 impl ProjectError {
     /// Whether ordinary replay stopped to let the user review a pending change.
     #[must_use]
-    pub const fn needs_file_review(&self) -> bool {
-        matches!(
-            self,
-            Self::Journal(JournalError::Recovery(_) | JournalError::DivergenceChanged)
-        )
+    pub fn needs_file_review(&self) -> bool {
+        let Self::Journal(error) = self else {
+            return false;
+        };
+        // A command that could not write its entry, or one before it, carries the conflict as its cause.
+        std::iter::successors(Some(error), |error| match error {
+            JournalError::Unwritten { source, .. }
+            | JournalError::PendingEntry { source, .. }
+            | JournalError::StillPending { source, .. }
+            | JournalError::ChoiceStopped { source, .. } => Some(source),
+            _ => None,
+        })
+        .any(|error| {
+            matches!(
+                error,
+                JournalError::Recovery(_) | JournalError::DivergenceChanged
+            )
+        })
+    }
+
+    /// The entry that a writer which records no command found recorded and not yet in the tree.
+    #[must_use]
+    pub const fn pending_entry(&self) -> Option<Sequence> {
+        match self {
+            Self::Journal(JournalError::StillPending { sequence, .. }) => Some(*sequence),
+            _ => None,
+        }
     }
 
     /// Whether the store must be reopened before it is used again, see

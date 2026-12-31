@@ -25,6 +25,19 @@ impl Default for HeldFileWait {
     }
 }
 
+impl HeldFileWait {
+    /// No time at all: a held file is refused at its first attempt.
+    ///
+    /// For a writer that comes back on its own.
+    #[must_use]
+    pub const fn spent() -> Self {
+        Self {
+            #[cfg(windows)]
+            remaining: Duration::ZERO,
+        }
+    }
+}
+
 #[cfg(windows)]
 impl HeldFileWait {
     /// The time left to wait.

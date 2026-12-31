@@ -1,6 +1,7 @@
 use std::future::Future;
 
 use precision_api::{BodylessRefusalService, SwitchableDispatcher};
+use precision_operations::OperationError;
 use precision_project::CheckpointOutcome;
 use precision_resource_bounds::ResourceBounds;
 use precision_transport::DaemonEndpoint;
@@ -13,8 +14,11 @@ use crate::constants::CHECKPOINT_CHECK_INTERVAL;
 use crate::error::ApplicationError;
 use crate::output;
 
+mod pending_notice;
 #[cfg(all(test, feature = "mcp"))]
 mod tests;
+
+use pending_notice::PendingNotice;
 
 /// A local endpoint for the project that the daemon or the MCP session already owns.
 /// Both frontends drain clients and join any active checkpoint before releasing the writer.
@@ -132,6 +136,7 @@ impl<'a> SharedProject<'a> {
     /// Once started, a blocking checkpoint must finish before the final session checkpoint.
     async fn checkpoints(access: &Access, mut ending: oneshot::Receiver<()>) {
         let mut interval = tokio::time::interval(CHECKPOINT_CHECK_INTERVAL);
+        let mut pending = PendingNotice::default();
         loop {
             tokio::select! {
                 biased;
@@ -141,19 +146,52 @@ impl<'a> SharedProject<'a> {
             let Some(worker) = access.operations() else {
                 continue;
             };
-            let outcome = tokio::task::spawn_blocking(move || worker.checkpoint_if_due()).await;
-            match outcome {
-                Ok(Ok(CheckpointOutcome::NothingPending | CheckpointOutcome::Recorded(_))) => {}
-                Ok(Ok(CheckpointOutcome::Postponed(operation))) => output::notice(&format!(
-                    "checkpoint postponed ({operation}). Entries wait in the journal"
-                )),
-                Ok(Err(error)) => {
-                    output::failure(&Application::describe(&ApplicationError::Checkpoint(error)));
+            let tick = tokio::task::spawn_blocking(move || {
+                let outcome = worker.checkpoint_if_due();
+                // A watermark that cannot be read says nothing: the outcome carries the failure of the store.
+                let written = worker.project().journal().materialized_through().ok();
+                (outcome, written)
+            });
+            match tick.await {
+                Ok((outcome, written)) => {
+                    if written.is_some_and(|through| pending.written_through(through)) {
+                        output::notice("the recorded entry is now written to the tree");
+                    }
+                    Self::report_tick(outcome, &mut pending);
                 }
                 Err(error) => output::failure(&Application::describe(
                     &ApplicationError::CheckpointTask(error),
                 )),
             }
+        }
+    }
+
+    /// Says what a tick met, once for a pending entry that stays as it was.
+    fn report_tick(
+        outcome: Result<CheckpointOutcome, OperationError>,
+        pending: &mut PendingNotice,
+    ) {
+        let error = match outcome {
+            Ok(CheckpointOutcome::NothingPending | CheckpointOutcome::Recorded(_)) => return,
+            Ok(CheckpointOutcome::Postponed(operation)) => {
+                output::notice(&format!(
+                    "checkpoint postponed ({operation}). Entries wait in the journal"
+                ));
+                return;
+            }
+            Err(error) => error,
+        };
+        let entry = match &error {
+            OperationError::Project(project) => project.pending_entry(),
+            _ => None,
+        };
+        let Some(entry) = entry else {
+            output::failure(&Application::describe(&ApplicationError::Checkpoint(error)));
+            return;
+        };
+        let account = Application::describe(&ApplicationError::PendingEntry(error));
+        if pending.refused(entry, &account) {
+            output::failure(&account);
         }
     }
 }

@@ -152,3 +152,67 @@ fn a_checkpoint_is_due_when_the_attribution_changes_and_not_while_the_same_autho
         None
     );
 }
+
+/// The message of `error` and of each of its causes.
+#[cfg(windows)]
+fn chain(error: &dyn std::error::Error) -> String {
+    std::iter::successors(Some(error), |&cause| cause.source())
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(": ")
+}
+
+#[cfg(windows)]
+#[test]
+fn status_answers_beside_a_pending_entry_and_the_tick_writes_it_once_its_file_is_released() {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    /// Sharing of a handle that lets others read, and neither write nor delete.
+    const SHARE_READ: u32 = 0x0001;
+
+    let workspace = Workspace::new();
+    let operations = workspace.operations();
+    let (path, identity) = workspace.write_image("small.exe");
+    operations
+        .load_input(&path, &human("cli", "alice"))
+        .unwrap()
+        .continue_value()
+        .expect("input loading completed");
+    let function = element(identity, code_address());
+    let rename = |name: &str| operations.rename_function(function, name, &human("cli", "alice"));
+    rename("entry")
+        .unwrap()
+        .continue_value()
+        .expect("rename completed");
+    operations.checkpoint().unwrap();
+    let file = workspace
+        .root()
+        .join(precision_project_format::EntityPath::for_element(function).relative_path());
+    let held = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(SHARE_READ)
+        .open(&file)
+        .unwrap();
+    rename("renamed while held").unwrap_err();
+
+    let status = operations.status().unwrap();
+    assert!(status.checkpoint_pending());
+    assert_eq!(
+        status
+            .journal_sequence()
+            .map(precision_journal::Sequence::get),
+        Some(3)
+    );
+    let told = chain(&operations.checkpoint_if_due().unwrap_err());
+    for part in ["entry 3", "close that program"] {
+        assert!(told.contains(part), "{part}: {told}");
+    }
+    // Nobody gave a command: the report names the entry and no command.
+    assert!(!told.contains("this command"), "{told}");
+
+    drop(held);
+    operations.checkpoint_if_due().unwrap();
+
+    let written = std::fs::read_to_string(&file).unwrap();
+    assert!(written.contains("renamed while held"), "{written}");
+}

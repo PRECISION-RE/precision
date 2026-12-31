@@ -455,9 +455,19 @@ pub enum JournalError {
     /// An earlier entry could not be written to the tree, so the command is not recorded.
     #[error(
         "this command is not recorded: the entry {sequence} is recorded before it and is not yet written to the \
-         tree; a later command writes it first"
+         tree; it is written first, once what stops it is lifted"
     )]
     PendingEntry {
+        /// First entry that is not in the tree.
+        sequence: Sequence,
+        /// Why its files could not be written.
+        #[source]
+        source: precision_error_cause::Cause<Box<JournalError>>,
+    },
+    /// An entry that is recorded still cannot be written, as a tick or a checkpoint finds it: neither records a
+    /// command.
+    #[error("the entry {sequence} is recorded and not yet written to the tree")]
+    StillPending {
         /// First entry that is not in the tree.
         sequence: Sequence,
         /// Why its files could not be written.
@@ -632,10 +642,7 @@ pub enum JournalError {
         number: Sequence,
     },
     /// A durable entry has not reached the tree.
-    #[error(
-        "the entry {sequence} is recorded and not yet written to the tree; a command that changes the project \
-         writes it first"
-    )]
+    #[error("the entry {sequence} is recorded and not yet written to the tree")]
     NotMaterialized {
         /// First entry that is not in the tree.
         sequence: Sequence,
@@ -658,6 +665,16 @@ impl JournalError {
     #[must_use]
     pub const fn is_store_layout_refusal(&self) -> bool {
         self.store_layout_refusal_kind().is_some()
+    }
+
+    /// The same failure as a writer that records no command meets it: [`Self::PendingEntry`] told as
+    /// [`Self::StillPending`].
+    #[must_use]
+    pub fn still_pending(self) -> Self {
+        match self {
+            Self::PendingEntry { sequence, source } => Self::StillPending { sequence, source },
+            other => other,
+        }
     }
 
     /// Whether the store this failure came from must be reopened before it is used again.

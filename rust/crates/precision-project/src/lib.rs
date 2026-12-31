@@ -31,5 +31,5 @@ pub use open::{
     RejectedNote, ReviewEvidenceIssue, check_store_layout, lift_store_layout, lift_store_layout_on,
 };
 pub use precision_clock::{Clock, SystemClock};
-pub use precision_journal::{DivergedFile, DivergenceChoice, PendingDivergence};
+pub use precision_journal::{DivergedFile, DivergenceChoice, PendingDivergence, Sequence};
 pub use scheduling::{CheckpointPolicy, CheckpointReason};

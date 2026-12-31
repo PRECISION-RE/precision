@@ -54,6 +54,23 @@ impl<S: Store> Journal<S> {
         self.write_pending_in_turn(current_base, &mut HeldFileWait::default())
     }
 
+    /// Writes what is pending as [`Journal::write_pending`] does, without waiting for a program that holds a file.
+    ///
+    /// For a writer that comes back on its own, such as the tick of a session.
+    ///
+    /// # Errors
+    ///
+    /// [`JournalError::StillPending`] naming the first entry that cannot be written, with its cause,
+    /// and the errors of the store.
+    pub fn write_pending_if_free(
+        &self,
+        current_base: Option<&RevisionName>,
+    ) -> Result<Vec<Sequence>, JournalError> {
+        let _turn = Self::lock(&self.sequencer);
+        self.write_pending_in_turn(current_base, &mut HeldFileWait::spent())
+            .map_err(JournalError::still_pending)
+    }
+
     /// [`Journal::write_pending`] for a caller that holds the sequencer and waits within `wait`.
     pub(super) fn write_pending_in_turn(
         &self,

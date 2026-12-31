@@ -195,6 +195,31 @@ impl<S: Store, V: VersionControl> Project<S, V> {
             .map_continue(|snapshot| snapshot.resolution()))
     }
 
+    /// Writes what is recorded and not yet in the tree, when nothing stands in its way any more.
+    ///
+    /// The tick of a session calls this: no program is waited for, and a later tick tries again.
+    /// Nothing is written while a git operation is in progress.
+    ///
+    /// # Errors
+    ///
+    /// [`ProjectError::Journal`] with the errors of [`precision_journal::Journal::write_pending_if_free`],
+    /// which name the entry that stays pending and why.
+    pub fn write_pending_if_free(&self) -> Result<Vec<Sequence>, ProjectError> {
+        if self.journal.materialized_through()? >= self.journal.last_sequence()? {
+            return Ok(Vec::new());
+        }
+        let _turn = Self::lock(&self.writing);
+        if self.version_control.operation_in_progress()?.is_some() {
+            return Ok(Vec::new());
+        }
+        let before = self.journal.materialized_through()?;
+        let written = self
+            .journal
+            .write_pending_if_free(self.current_base()?.as_ref());
+        self.note_written_since(before);
+        Ok(written?)
+    }
+
     /// Retains an attributed review and applies its checked action in one journal transaction.
     /// A nested source stop returns `ControlFlow::Break` before an entry is committed.
     ///

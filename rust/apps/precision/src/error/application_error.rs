@@ -7,7 +7,7 @@ use precision_command_line::CommandLineError;
 use precision_contract_projection::{CliModelError, DescriptorError};
 use precision_operations::OperationError;
 use precision_project::ProjectError;
-use precision_project_format::{MergeError, ReadError};
+use precision_project_format::{FileChangeRefusal, MergeError, ReadError};
 use precision_registry::RegistryError;
 use precision_transport::{ExchangeError, TransportError};
 use precision_version_control::VersionControlError;
@@ -90,6 +90,9 @@ pub(crate) enum ApplicationError {
     /// A checkpoint failed after the project was opened.
     #[error("the project checkpoint failed")]
     Checkpoint(#[source] OperationError),
+    /// A session met an entry that is recorded and that it cannot write yet.
+    #[error("a recorded entry is not yet written to the tree")]
+    PendingEntry(#[source] OperationError),
     /// Version control failed.
     #[error("version control failed")]
     VersionControl(#[from] VersionControlError),
@@ -220,6 +223,16 @@ impl ApplicationError {
             // Only a remote refusal carries a separate product instruction.
             // Local delivery failures already explain the outcome in their cause.
             Self::Call(CallFailure::Remote { remedy, .. }) => remedy.clone(),
+            Self::PendingEntry(OperationError::Project(error)) if error.needs_file_review() => {
+                Some(format!(
+                    "close this session, then compare both versions with `precision {}` before choosing which one \
+                     to keep",
+                    crate::constants::RECOVER_FILES_COMMAND,
+                ))
+            }
+            Self::PendingEntry(error) if Self::is_held_file(error) => Some(String::from(
+                "close the program that holds the file: this session writes the entry then",
+            )),
             Self::Project(error) if error.needs_file_review() => Some(format!(
                 "compare both versions with `precision {}` before choosing which one to keep",
                 crate::constants::RECOVER_FILES_COMMAND,
@@ -234,6 +247,19 @@ impl ApplicationError {
             }
             _ => None,
         }
+    }
+
+    /// Whether a program that holds a file is what refused `error`.
+    fn is_held_file(error: &OperationError) -> bool {
+        let start: &(dyn std::error::Error + 'static) = error;
+        std::iter::successors(Some(start), |&cause| cause.source())
+            .filter_map(|cause| cause.downcast_ref::<io::Error>())
+            .any(|error| {
+                matches!(
+                    FileChangeRefusal::carried_by(error),
+                    Some(FileChangeRefusal::HeldOpen { .. })
+                )
+            })
     }
 }
 
