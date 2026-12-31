@@ -142,7 +142,10 @@ fn a_repository_entry_the_library_cannot_open_is_a_failure_with_its_cause() {
     };
     assert_eq!(entry, &directory.path().join(".git"));
     // The cause is that of the library, which says what it read in the entry.
-    assert!(source.to_string().contains("this is not a repository"), "{source}");
+    assert!(
+        source.to_string().contains("this is not a repository"),
+        "{source}"
+    );
 }
 
 #[test]
