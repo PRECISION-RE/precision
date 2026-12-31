@@ -35,7 +35,9 @@ pub const SERVER_INSTRUCTIONS: &str = "Precision understands and rewrites a prog
 operation of the project: arguments and results are the ProtoJSON of the operation, addresses and \
 sizes of 64 bits are decimal strings. A tool that changes the project records the client, the author \
 and the model of the call; state them under the `_meta` key `precision/attribution` when they differ \
-from the ones the server was started with. The long operations run as tasks when the client declares \
+from the ones the server was started with. For a model, `undo` and `redo` reverse only changes recorded as \
+its own: without `sequence` they take the latest one it may still reverse, which need not be the most recent \
+change of the project. The long operations run as tasks when the client declares \
 the tasks extension. A decision receipt confirms recording. Check `precision/decisionNotice` in the result's \
 `_meta` for a limited or unknown effect. When it fits, a second text block gives the same notice. A text the product did not write arrives as an object with one member: `programText` \
 holds text of the analysed program, `recordedText` a name, a comment or a reason that a user, an agent or a \

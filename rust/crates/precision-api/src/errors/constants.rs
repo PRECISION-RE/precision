@@ -22,6 +22,25 @@ entry points, minimum string length and resource settings, then ask again";
 /// Where a caller looks when no function holds its address.
 pub(super) const NO_FUNCTION_REMEDY: &str = "disassemble-range shows the bytes at an address";
 
+/// What a caller does with the entry of another.
+pub(super) const ENTRY_NOT_OWNED_REMEDY: &str = "Ask a human to undo or redo it.";
+
+/// What a caller does when another reversed its entry last.
+pub(super) const REVERT_NOT_OWNED_REMEDY: &str = "Keep what was decided, or ask a human to undo or redo the edit \
+by its own entry, not by the entry of its undo or redo.";
+
+/// What a caller does when only the changes of others could be reversed.
+pub(super) const NOTHING_OWNED_REMEDY: &str = "To reverse a change of another, ask a human.";
+
+/// What a caller does with a load that others have since relied on.
+pub(super) const INPUT_IN_USE_REMEDY: &str =
+    "Ask a human to undo the load, or leave the input loaded.";
+
+/// What a caller does when a later change stands on the files of the entry.
+pub(super) const REVERT_CONFLICT_REMEDY: &str = "Undo the later change to that file first; a caller that is not a \
+human undoes only its own and asks a human for the rest. A change made outside this program's commands is not \
+undone: make the change you want with a new command instead.";
+
 /// A validation diagnostic may quote untrusted input.
 pub(super) const INVALID_REQUEST_REMEDY: &str =
     "check the input fields against the operation schema and correct the reported violations";

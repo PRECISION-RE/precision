@@ -1,3 +1,4 @@
+use std::cmp::Reverse;
 use std::collections::BTreeMap;
 
 use precision_journal::{JournalEntry, JournalError, OperationKind, Sequence};
@@ -46,10 +47,12 @@ impl History {
             .build())
     }
 
+    /// The entries are in the order of their sequences.
     pub(super) fn entry(&self, sequence: Sequence) -> Result<&JournalEntry, OperationError> {
         self.entries
-            .iter()
-            .find(|entry| entry.sequence() == sequence)
+            .binary_search_by_key(&sequence, JournalEntry::sequence)
+            .ok()
+            .and_then(|position| self.entries.get(position))
             .ok_or_else(|| JournalError::NoSuchEntry { sequence }.into())
     }
 
@@ -63,20 +66,28 @@ impl History {
         (self.points.get(&head)?.state == EditState::Active).then_some(head)
     }
 
-    pub(super) fn latest_active_edit(&self) -> Option<Sequence> {
-        self.entries
-            .iter()
+    /// Each original edit in effect, the latest edit first, with the entry that keeps it in effect.
+    pub(super) fn standing_edits(&self) -> impl Iterator<Item = (Sequence, Sequence)> {
+        self.original_edits()
             .rev()
-            .filter(|entry| matches!(entry.operation(), OperationKind::Edit))
-            .find_map(|entry| self.active_head(entry.sequence()))
+            .filter_map(|original| Some((original, self.active_head(original)?)))
     }
 
-    pub(super) fn latest_undo(&self) -> Option<Sequence> {
+    /// Each original edit that is undone, the latest undo first, with that undo.
+    pub(super) fn outstanding_undos(&self) -> Vec<(Sequence, Sequence)> {
+        let mut undos: Vec<_> = self
+            .original_edits()
+            .filter_map(|original| Some((original, self.undo_of(original)?)))
+            .collect();
+        undos.sort_unstable_by_key(|&(_, undo)| Reverse(undo));
+        undos
+    }
+
+    fn original_edits(&self) -> impl DoubleEndedIterator<Item = Sequence> {
         self.entries
             .iter()
             .filter(|entry| matches!(entry.operation(), OperationKind::Edit))
-            .filter_map(|entry| self.undo_of(entry.sequence()))
-            .max()
+            .map(JournalEntry::sequence)
     }
 }
 
@@ -127,9 +138,15 @@ mod tests {
             ),
         ])
         .unwrap();
-        assert_eq!(history.latest_active_edit(), None);
+        assert_eq!(history.standing_edits().next(), None);
         assert_eq!(history.undo_of(Sequence::new(1)), Some(Sequence::new(5)));
-        assert_eq!(history.latest_undo(), Some(Sequence::new(6)));
+        assert_eq!(
+            history.outstanding_undos(),
+            [
+                (Sequence::new(2), Sequence::new(6)),
+                (Sequence::new(1), Sequence::new(5))
+            ]
+        );
         let history = History::new(vec![
             entry(1, OperationKind::Edit),
             entry(
@@ -150,7 +167,11 @@ mod tests {
             history.active_head(Sequence::new(1)),
             Some(Sequence::new(3))
         );
-        assert_eq!(history.latest_undo(), None);
+        assert_eq!(history.outstanding_undos(), []);
+        assert_eq!(
+            history.standing_edits().collect::<Vec<_>>(),
+            [(Sequence::new(1), Sequence::new(3))]
+        );
         assert!(
             matches!(History::new(vec![entry(2, OperationKind::Revert { of: Sequence::new(1) })]), Err(OperationError::Journal(cause)) if matches!(*cause, JournalError::NoSuchEntry { sequence } if sequence == Sequence::new(1)))
         );

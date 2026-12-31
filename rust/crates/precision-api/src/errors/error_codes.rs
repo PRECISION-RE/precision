@@ -10,9 +10,10 @@ use precision_project::ProjectError;
 use precision_project_format::FileChangeRefusal;
 
 use super::constants::{
-    FILE_DENIED_REMEDY, HELD_OPEN_REMEDY, INTERNAL_ERROR_MESSAGE, NO_FUNCTION_REMEDY,
-    NOT_MATERIALIZED_REMEDY, PENDING_ENTRY_REMEDY, READ_ONLY_REMEDY, REPORT_DAMAGED_REMEDY,
-    REPORT_MISSING_REMEDY, UNWRITTEN_REMEDY,
+    ENTRY_NOT_OWNED_REMEDY, FILE_DENIED_REMEDY, HELD_OPEN_REMEDY, INPUT_IN_USE_REMEDY,
+    INTERNAL_ERROR_MESSAGE, NO_FUNCTION_REMEDY, NOT_MATERIALIZED_REMEDY, NOTHING_OWNED_REMEDY,
+    PENDING_ENTRY_REMEDY, READ_ONLY_REMEDY, REPORT_DAMAGED_REMEDY, REPORT_MISSING_REMEDY,
+    REVERT_CONFLICT_REMEDY, REVERT_NOT_OWNED_REMEDY, UNWRITTEN_REMEDY,
 };
 use super::error_diagnostic::ErrorDiagnostic;
 use super::refusal_detail::{with_remedies, with_remedy};
@@ -42,8 +43,18 @@ impl ErrorCodes {
             OperationError::Query(precision_operations::QueryError::NoFunction { .. }) => {
                 Some(NO_FUNCTION_REMEDY)
             }
+            OperationError::EntryNotOwned { .. } => Some(ENTRY_NOT_OWNED_REMEDY),
+            OperationError::RevertNotOwned { .. }
+            | OperationError::OwnEditNotUndoable { .. }
+            | OperationError::OwnUndoNotRedoable { .. } => Some(REVERT_NOT_OWNED_REMEDY),
+            OperationError::InputInUse { .. } => Some(INPUT_IN_USE_REMEDY),
+            OperationError::NoOwnedEditToUndo | OperationError::NoOwnedUndoToRedo => {
+                Some(NOTHING_OWNED_REMEDY)
+            }
             _ if Self::damaged_report(&error).is_some() => Some(REPORT_DAMAGED_REMEDY),
-            _ if code == ErrorCode::FailedPrecondition => Self::journal_remedy(&error),
+            _ if matches!(code, ErrorCode::FailedPrecondition | ErrorCode::Aborted) => {
+                Self::journal_remedy(&error)
+            }
             _ => None,
         };
         let file = Self::file_remedy(&error);
@@ -144,9 +155,10 @@ impl ErrorCodes {
                 },
             },
             OperationError::ResourceAdmission(source) => Self::resource_run_code(source),
-            OperationError::PolicyRequiresHuman | OperationError::ConflictRequiresHuman => {
-                ErrorCode::PermissionDenied
-            }
+            OperationError::PolicyRequiresHuman
+            | OperationError::ConflictRequiresHuman
+            | OperationError::EntryNotOwned { .. }
+            | OperationError::RevertNotOwned { .. } => ErrorCode::PermissionDenied,
             OperationError::ConflictRevisionChanged { .. }
             | OperationError::SelectionStale { .. } => ErrorCode::Aborted,
             OperationError::InputNotLoaded { .. } | OperationError::Section(_) => {
@@ -156,6 +168,11 @@ impl ErrorCodes {
             | OperationError::InputNotAnalysed { .. }
             | OperationError::NothingToUndo
             | OperationError::NothingToRedo
+            | OperationError::NoOwnedEditToUndo
+            | OperationError::NoOwnedUndoToRedo
+            | OperationError::OwnEditNotUndoable { .. }
+            | OperationError::OwnUndoNotRedoable { .. }
+            | OperationError::InputInUse { .. }
             | OperationError::NotUndoable { .. }
             | OperationError::AlreadyUndone { .. }
             | OperationError::NotRedoable { .. } => ErrorCode::FailedPrecondition,
@@ -213,6 +230,7 @@ impl ErrorCodes {
                 JournalError::Unwritten { .. } => Some(UNWRITTEN_REMEDY),
                 JournalError::PendingEntry { .. } => Some(PENDING_ENTRY_REMEDY),
                 JournalError::NotMaterialized { .. } => Some(NOT_MATERIALIZED_REMEDY),
+                JournalError::RevertConflict { .. } => Some(REVERT_CONFLICT_REMEDY),
                 _ => None,
             })
     }
@@ -1064,6 +1082,79 @@ mod tests {
             },
         ] {
             assert_eq!(ErrorCodes::code(&error), ErrorCode::FailedPrecondition);
+        }
+    }
+
+    #[test]
+    fn each_refusal_of_an_undo_or_a_redo_has_its_code_and_names_the_next_step() {
+        let sequence = Sequence::new(5);
+        let conflict = JournalError::RevertConflict {
+            target: sequence,
+            file: precision_project_format::ProjectFile::Manifest,
+        };
+        for (error, code, remedy) in [
+            (
+                OperationError::EntryNotOwned { sequence },
+                ErrorCode::PermissionDenied,
+                super::ENTRY_NOT_OWNED_REMEDY,
+            ),
+            (
+                OperationError::RevertNotOwned {
+                    sequence,
+                    revert: Sequence::new(6),
+                    author: precision_operations::RevertAuthor::Human,
+                },
+                ErrorCode::PermissionDenied,
+                super::REVERT_NOT_OWNED_REMEDY,
+            ),
+            (
+                OperationError::OwnEditNotUndoable {
+                    sequence,
+                    revert: Sequence::new(6),
+                    author: precision_operations::RevertAuthor::Human,
+                },
+                ErrorCode::FailedPrecondition,
+                super::REVERT_NOT_OWNED_REMEDY,
+            ),
+            (
+                OperationError::OwnUndoNotRedoable {
+                    sequence,
+                    revert: Sequence::new(6),
+                    author: precision_operations::RevertAuthor::NotRecordedAsCaller,
+                },
+                ErrorCode::FailedPrecondition,
+                super::REVERT_NOT_OWNED_REMEDY,
+            ),
+            (
+                OperationError::InputInUse {
+                    sequence,
+                    input: InputIdentity::of_content(b"loaded"),
+                    claims: 3,
+                },
+                ErrorCode::FailedPrecondition,
+                super::INPUT_IN_USE_REMEDY,
+            ),
+            (
+                OperationError::NoOwnedEditToUndo,
+                ErrorCode::FailedPrecondition,
+                super::NOTHING_OWNED_REMEDY,
+            ),
+            (
+                OperationError::NoOwnedUndoToRedo,
+                ErrorCode::FailedPrecondition,
+                super::NOTHING_OWNED_REMEDY,
+            ),
+            (
+                OperationError::from(precision_project::ProjectError::Journal(conflict)),
+                ErrorCode::Aborted,
+                super::REVERT_CONFLICT_REMEDY,
+            ),
+        ] {
+            let response = ErrorCodes::of(error);
+            assert_eq!(response.code, code);
+            let step = crate::errors::with_remedy(connectrpc::ConnectError::new(code, ""), remedy);
+            assert_eq!(response.details.len(), 1);
+            assert_eq!(response.details[0].value, step.details[0].value);
         }
     }
 

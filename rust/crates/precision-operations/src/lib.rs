@@ -31,7 +31,7 @@ mod results;
 
 pub use cache::{ProviderRole, StaticAnalysisResult, StaticCacheError, StaticCacheOutcome};
 pub use config::{AnalysisParts, OperationsConfig};
-pub use error::{ConflictResolutionChoiceError, OperationError};
+pub use error::{ConflictResolutionChoiceError, OperationError, RevertAuthor};
 pub use execution::{
     InvocationBinding, InvocationSessionError, Operations, RequestScope, SelectionDigest,
 };

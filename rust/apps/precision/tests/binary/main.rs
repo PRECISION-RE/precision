@@ -55,3 +55,6 @@ mod recovery;
 mod session_checkpoint;
 #[cfg(test)]
 mod support;
+#[cfg(test)]
+#[cfg(feature = "mcp")]
+mod undo_ownership;

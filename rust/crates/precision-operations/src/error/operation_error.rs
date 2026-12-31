@@ -139,6 +139,72 @@ pub enum OperationError {
     /// No undone change is left to redo.
     #[error("there is no undone change to redo")]
     NothingToRedo,
+    /// Changes are in effect and none of them is an edit of the caller.
+    #[error("there is nothing to undo: no change in effect is recorded as this caller's")]
+    NoOwnedEditToUndo,
+    /// Changes are undone and none of them is an edit of the caller.
+    #[error("there is nothing to redo: no undone change is recorded as this caller's")]
+    NoOwnedUndoToRedo,
+    /// An edit of the caller is in effect by a redo it may not reverse, and it has no other edit to undo.
+    #[error(
+        "there is nothing this caller may undo: the entry {revert}, the latest undo or redo of its entry {sequence}, \
+         {author}; to reverse it, a human undoes the entry {sequence}"
+    )]
+    OwnEditNotUndoable {
+        /// The edit of the caller.
+        sequence: Sequence,
+        /// The redo that stands on it.
+        revert: Sequence,
+        /// Who made that redo, as far as the journal says.
+        author: super::RevertAuthor,
+    },
+    /// An edit of the caller is undone by an undo it may not reverse, and it has no other undo to redo.
+    #[error(
+        "there is nothing this caller may redo: the entry {revert}, the latest undo or redo of its entry {sequence}, \
+         {author}; to reverse it, a human redoes the entry {sequence}"
+    )]
+    OwnUndoNotRedoable {
+        /// The edit of the caller.
+        sequence: Sequence,
+        /// The undo that stands on it.
+        revert: Sequence,
+        /// Who made that undo, as far as the journal says.
+        author: super::RevertAuthor,
+    },
+    /// The edit is not the caller's.
+    #[error(
+        "the entry {sequence} is not recorded as this caller's, and this caller undoes and redoes only its own"
+    )]
+    EntryNotOwned {
+        /// The edit.
+        sequence: Sequence,
+    },
+    /// The edit is the caller's and its latest undo or redo is not.
+    #[error(
+        "the entry {revert}, the latest undo or redo of the entry {sequence}, {author}: to reverse it, a human undoes \
+         or redoes the entry {sequence}"
+    )]
+    RevertNotOwned {
+        /// The edit of the caller.
+        sequence: Sequence,
+        /// The undo or redo that stands on it.
+        revert: Sequence,
+        /// Who made that undo or redo, as far as the journal says.
+        author: super::RevertAuthor,
+    },
+    /// The caller loaded the input, and claims of others stand on it that the undo of the load would set aside.
+    #[error(
+        "the entry {sequence} loaded the input {input}, on which claims that are not recorded as this caller's stand \
+         (count: {claims}): while they do, only a human undoes that load"
+    )]
+    InputInUse {
+        /// The edit that loaded the input.
+        sequence: Sequence,
+        /// The input.
+        input: InputIdentity,
+        /// Claims of others that stand on it.
+        claims: usize,
+    },
     /// The entry is not an edit, so it cannot be undone.
     #[error("the entry {sequence} is not an edit and cannot be undone")]
     NotUndoable {

@@ -8,6 +8,8 @@ use precision_store::Store;
 use precision_version_control::VersionControl;
 
 use super::history::History;
+use super::reverter::Reverter;
+use super::unfound::Unfound;
 use crate::Operations;
 use crate::constants::JOURNAL_PAGE;
 use crate::error::OperationError;
@@ -17,11 +19,18 @@ impl<S: Store, V: VersionControl> Operations<S, V> {
     /// Undoes a change, as a new entry attributed to `who`.
     /// A nested source stop returns `ControlFlow::Break` without a receipt.
     ///
-    /// Without `target` the most recent active original edit is undone.
+    /// Without `target` the most recent active original edit the caller may undo is undone.
+    /// A human may undo any entry.
+    /// Another origin may undo an edit it owns, as a retraction does, when no other reverted it last.
+    /// It does not undo the load of an input on which claims of others stand.
     ///
     /// # Errors
     ///
     /// Typed refusal for missing, non-edit or already undone targets.
+    /// [`OperationError::EntryNotOwned`], [`OperationError::RevertNotOwned`] and [`OperationError::InputInUse`] for
+    /// a target the caller may not undo.
+    /// Without a target, [`OperationError::NothingToUndo`], [`OperationError::NoOwnedEditToUndo`],
+    /// [`OperationError::OwnEditNotUndoable`] or [`OperationError::InputInUse`].
     /// Journal postimage conflicts and storage failures remain typed.
     pub fn undo(
         &self,
@@ -31,21 +40,8 @@ impl<S: Store, V: VersionControl> Operations<S, V> {
         if super::super::projection_entry::projection_entry()?.is_break() {
             return Ok(ControlFlow::Break(()));
         }
-        let history = self.history()?;
-        let target = match target {
-            Some(sequence) => {
-                let entry = history.entry(sequence)?;
-                if !matches!(entry.operation(), OperationKind::Edit) {
-                    return Err(OperationError::NotUndoable { sequence });
-                }
-                history
-                    .active_head(sequence)
-                    .ok_or(OperationError::AlreadyUndone { sequence })?
-            }
-            None => history
-                .latest_active_edit()
-                .ok_or(OperationError::NothingToUndo)?,
-        };
+        let reverter = Reverter::new(who, self.tracked(who))?;
+        let target = self.undo_target(&reverter, target)?;
         self.revert_entry(target, who)
     }
 
@@ -53,12 +49,16 @@ impl<S: Store, V: VersionControl> Operations<S, V> {
     /// A nested source stop returns `ControlFlow::Break` without a receipt.
     ///
     /// `target` names an original edit currently undone.
-    /// Without it, the most recent outstanding undo is redone.
+    /// Without it, the most recent outstanding undo the caller may redo is redone.
+    /// A human may redo any entry.
+    /// Another origin may redo an undo it made of an edit it owns, as a retraction does.
     ///
     /// # Errors
     ///
-    /// [`OperationError::NothingToRedo`] when no undo remains.
     /// [`OperationError::NotRedoable`] for an original edit currently active or invalid.
+    /// [`OperationError::EntryNotOwned`] and [`OperationError::RevertNotOwned`] for a target the caller may not redo.
+    /// Without a target, [`OperationError::NothingToRedo`], [`OperationError::NoOwnedUndoToRedo`] or
+    /// [`OperationError::OwnUndoNotRedoable`].
     /// Journal postimage conflicts and storage failures remain typed.
     pub fn redo(
         &self,
@@ -68,22 +68,65 @@ impl<S: Store, V: VersionControl> Operations<S, V> {
         if super::super::projection_entry::projection_entry()?.is_break() {
             return Ok(ControlFlow::Break(()));
         }
-        let history = self.history()?;
-        let undo = match target {
-            Some(sequence) => {
-                if !history
-                    .entry(sequence)
-                    .is_ok_and(|entry| matches!(entry.operation(), OperationKind::Edit))
-                {
-                    return Err(OperationError::NotRedoable { sequence });
-                }
-                history
-                    .undo_of(sequence)
-                    .ok_or(OperationError::NotRedoable { sequence })?
-            }
-            None => history.latest_undo().ok_or(OperationError::NothingToRedo)?,
-        };
+        let reverter = Reverter::new(who, self.tracked(who))?;
+        let undo = self.redo_target(&reverter, target)?;
         self.revert_entry(undo, who)
+    }
+
+    /// The entry that an undo of `named` reverts for `reverter`.
+    fn undo_target(
+        &self,
+        reverter: &Reverter,
+        named: Option<Sequence>,
+    ) -> Result<Sequence, OperationError> {
+        let history = self.history()?;
+        let files = || self.project.journal().entities();
+        let Some(sequence) = named else {
+            return reverter
+                .search(&history, history.standing_edits(), &files)?
+                .map_err(Unfound::of_undo);
+        };
+        let entry = history.entry(sequence)?;
+        if !matches!(entry.operation(), OperationKind::Edit) {
+            return Err(OperationError::NotUndoable { sequence });
+        }
+        let head = history
+            .active_head(sequence)
+            .ok_or(OperationError::AlreadyUndone { sequence })?;
+        reverter.require_entry(entry)?;
+        match reverter.hold(&history, sequence, head, &files)? {
+            Some(hold) => Err(hold.named(sequence)),
+            None => Ok(head),
+        }
+    }
+
+    /// The undo that a redo of `named` reverts for `reverter`.
+    fn redo_target(
+        &self,
+        reverter: &Reverter,
+        named: Option<Sequence>,
+    ) -> Result<Sequence, OperationError> {
+        let history = self.history()?;
+        let files = || self.project.journal().entities();
+        let Some(sequence) = named else {
+            return reverter
+                .search(&history, history.outstanding_undos(), &files)?
+                .map_err(Unfound::of_redo);
+        };
+        let Ok(entry) = history.entry(sequence) else {
+            return Err(OperationError::NotRedoable { sequence });
+        };
+        if !matches!(entry.operation(), OperationKind::Edit) {
+            return Err(OperationError::NotRedoable { sequence });
+        }
+        let undo = history
+            .undo_of(sequence)
+            .ok_or(OperationError::NotRedoable { sequence })?;
+        reverter.require_entry(entry)?;
+        match reverter.hold(&history, sequence, undo, &files)? {
+            Some(hold) => Err(hold.named(sequence)),
+            None => Ok(undo),
+        }
     }
 
     /// Appends the inverse of the entry `target` and reports the claim it concerns.
