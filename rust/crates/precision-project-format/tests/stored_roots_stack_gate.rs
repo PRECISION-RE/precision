@@ -717,8 +717,10 @@ fn the_gate_stack_is_honoured_as_the_derivation_says() {
         calibration.holds(),
         "a burner completes below the usable size and overflows above it: {calibration:?}"
     );
-    assert!(
+    // Windows takes a guard page and the runtime's reserve from the request; elsewhere they lie outside it.
+    assert_eq!(
         calibration.usable < calibration.requested,
-        "the guard page and the runtime's reserve are taken from the request"
+        cfg!(windows),
+        "{calibration:?}"
     );
 }
