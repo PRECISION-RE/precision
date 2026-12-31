@@ -119,11 +119,22 @@ impl<S: Store, V: VersionControl> Project<S, V> {
     /// [`ProjectError::Journal`] with the errors of [`precision_journal::Journal::write_pending`].
     pub fn write_pending(&self) -> Result<Vec<Sequence>, ProjectError> {
         let _turn = Self::lock(&self.writing);
-        let written = self.journal.write_pending(self.current_base()?.as_ref())?;
-        if !written.is_empty() {
+        let before = self.journal.materialized_through()?;
+        let written = self.journal.write_pending(self.current_base()?.as_ref());
+        self.note_written_since(before);
+        Ok(written?)
+    }
+
+    /// An entry that reached the tree starts the idle interval, also when the command that wrote it then failed.
+    fn note_written_since(&self, before: Sequence) {
+        // A journal that cannot be read any more has no checkpoint left to schedule.
+        if self
+            .journal
+            .materialized_through()
+            .is_ok_and(|through| through > before)
+        {
             *Self::lock(&self.last_change) = Some(self.clock.now());
         }
-        Ok(written)
     }
 
     /// Appends the inverse of the entry `target`, attributed to whoever reverts it.
@@ -162,13 +173,12 @@ impl<S: Store, V: VersionControl> Project<S, V> {
             return Ok(Ok(ControlFlow::Break(())));
         }
         let _turn = Self::lock(&self.writing);
+        let before = self.journal.materialized_through()?;
         let chosen = self
             .journal
-            .revert_chosen(self.current_base()?, attribution, choose)?;
-        if let Ok(ControlFlow::Continue(outcome)) = &chosen {
-            self.note_change(*outcome);
-        }
-        Ok(chosen)
+            .revert_chosen(self.current_base()?, attribution, choose);
+        self.note_written_since(before);
+        Ok(chosen?)
     }
 
     /// The effective value of every fact slot, from the claims of the project, the inputs it analyses and the
@@ -304,10 +314,9 @@ impl<S: Store, V: VersionControl> Project<S, V> {
             .recovery_confirmations(confirmations.recovered)
             .maybe_expected_analysis_revision(expected)
             .build();
-        let ControlFlow::Continue(outcome) = self.journal.append(&request)? else {
-            return Ok(ControlFlow::Break(()));
-        };
-        self.note_change(outcome);
-        Ok(ControlFlow::Continue(outcome))
+        let before = self.journal.materialized_through()?;
+        let appended = self.journal.append(&request);
+        self.note_written_since(before);
+        Ok(appended?)
     }
 }

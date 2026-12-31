@@ -710,3 +710,52 @@ fn an_import_after_index_loss_cannot_publish_a_false_earlier_checkpoint() {
     assert_eq!(fs::read(workspace.file_of(0x1000)).unwrap(), original);
     workspace.assert_sound();
 }
+
+#[cfg(windows)]
+#[test]
+fn a_pending_entry_written_by_a_command_that_changes_nothing_starts_the_idle_interval() {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    use precision_journal::AppendOutcome;
+
+    use crate::common::assert_edit;
+
+    /// Sharing of a handle that lets others read, and neither write nor delete.
+    const SHARE_READ: u32 = 0x0001;
+
+    let workspace = Workspace::new();
+    let clock = Arc::new(ManualClock::new());
+    let first = name_claim(0x1000, "a", SourceClass::HumanDecision);
+    {
+        let project = open_with_clock(&workspace, Arc::clone(&clock));
+        append_claim(&project, &first, &alice());
+        project
+            .checkpoint_all(CheckpointReason::ExplicitSave)
+            .unwrap();
+    }
+    let project = open_with_clock(&workspace, Arc::clone(&clock));
+    assert_eq!(project.checkpoint_due().unwrap(), None);
+    let held = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(SHARE_READ)
+        .open(workspace.file_of(0x1000))
+        .unwrap();
+    let second = name_claim(0x1000, "b", SourceClass::HumanDecision);
+    project
+        .append(alice(), vec![assert_edit(&second)])
+        .unwrap_err();
+    drop(held);
+
+    let outcome = project
+        .append(alice(), vec![assert_edit(&first)])
+        .unwrap()
+        .continue_value()
+        .expect("append completed");
+
+    assert_eq!(outcome, AppendOutcome::Unchanged);
+    clock.advance(Duration::from_secs(10));
+    assert_eq!(
+        project.checkpoint_due().unwrap(),
+        Some(CheckpointReason::Idle)
+    );
+}
