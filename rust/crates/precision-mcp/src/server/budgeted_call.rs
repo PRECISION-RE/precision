@@ -1,6 +1,7 @@
 use std::borrow::Cow;
+use std::collections::BTreeMap;
 
-use precision_api::{CallFailure, RawCall, page_items_member};
+use precision_api::{CallFailure, RawCall, page_items_member, restate_refusals};
 use precision_attribution::AttributionRecord;
 use precision_resource_bounds::{ResourceBound, ResourceBounds};
 use precision_transport::LocalTransport;
@@ -10,10 +11,13 @@ use serde_json::{Map, Value};
 use super::call_outcome::CallOutcome;
 use crate::catalog::CatalogTool;
 use crate::constants::{
-    OVER_BUDGET_REMEDY, PAGE_BUDGET_MEMBERS, PAGE_SIZE_MEMBERS, REFUSALS_MEMBER,
-    RESOURCE_EXHAUSTED_CODE,
+    ITEM_ID_MEMBER, OVER_BUDGET_REMEDY, PAGE_BUDGET_MEMBERS, PAGE_SIZE_MEMBERS, PAGE_TOKEN_MEMBERS,
+    REFUSALS_MEMBER, RESOURCE_EXHAUSTED_CODE,
 };
 use crate::marking::MarkedAnswer;
+
+/// The bytes the page of a refused item takes once marked, by item.
+type Needed = BTreeMap<String, u64>;
 
 /// One tool call, whose budget of bytes holds on the text the client receives, once marked.
 ///
@@ -36,8 +40,28 @@ impl BudgetedCall<'_> {
             Ok(answer) => answer,
             Err(failure) => return CallOutcome::of(Err(failure), marks),
         };
-        let marked = marks.mark(&answer);
         let budget = self.budget(body);
+        // Only a read may be asked again, for fewer items or for what a refused one takes.
+        let listing = match page_items_member(self.entry.operation().response()) {
+            Some(member) if self.entry.operation().is_read_only() => {
+                match serde_json::from_str::<Value>(body) {
+                    Ok(Value::Object(arguments)) => Some((member, arguments)),
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
+        let mut needed = Needed::new();
+        let answer = match &listing {
+            Some((_, arguments)) => {
+                match self.stated(arguments, budget, answer, &mut needed).await {
+                    Ok(answer) => answer,
+                    Err(failure) => return CallOutcome::of(Err(failure), marks),
+                }
+            }
+            None => answer,
+        };
+        let marked = marks.mark(&answer);
         if fits(&marked, budget) {
             if !self.entry.operation().is_read_only()
                 && let Some(notice) = RawCall::decision_notice(
@@ -54,12 +78,11 @@ impl BudgetedCall<'_> {
             }
             return CallOutcome::marked(marked);
         }
-        // Only a read may be repeated to fit a smaller page. The first call already succeeded.
-        if self.entry.operation().is_read_only()
-            && let Some(member) = page_items_member(self.entry.operation().response())
-            && let Ok(Value::Object(arguments)) = serde_json::from_str::<Value>(body)
-        {
-            return self.fewer_items(&arguments, &answer, member, budget).await;
+        // The first call of a listing already succeeded: a smaller page of it can be asked.
+        if let Some((member, arguments)) = &listing {
+            return self
+                .fewer_items(arguments, &answer, member, budget, &mut needed)
+                .await;
         }
         Self::over_budget(marked.text().len(), budget)
     }
@@ -72,6 +95,7 @@ impl BudgetedCall<'_> {
         answer: &str,
         member: &str,
         budget: u64,
+        needed: &mut Needed,
     ) -> CallToolResult {
         let marks = self.entry.marks();
         let mut found = None;
@@ -79,6 +103,10 @@ impl BudgetedCall<'_> {
         while low <= high {
             let size = low + (high - low) / 2;
             let page = match self.send(&page_of(arguments, size, None)).await {
+                Ok(page) => page,
+                Err(failure) => return CallOutcome::of(Err(failure), marks),
+            };
+            let page = match self.stated(arguments, budget, page, needed).await {
                 Ok(page) => page,
                 Err(failure) => return CallOutcome::of(Err(failure), marks),
             };
@@ -92,20 +120,30 @@ impl BudgetedCall<'_> {
         }
         match found {
             Some(marked) => CallOutcome::marked(marked),
-            None => self.without_first_item(arguments, member, budget).await,
+            None => {
+                self.without_first_item(arguments, member, budget, needed)
+                    .await
+            }
         }
     }
 
     /// The page past the first item, which alone passes `budget` once marked: the handlers are asked for it under
     /// a budget it cannot meet, so they refuse it by name and give the token past it.
+    ///
+    /// The figures of the refusal are those of this call: its budget, and the bytes the page of the item takes.
     async fn without_first_item(
         &self,
         arguments: &Map<String, Value>,
         member: &str,
         budget: u64,
+        needed: &mut Needed,
     ) -> CallToolResult {
         let marks = self.entry.marks();
         let alone = match self.send(&page_of(arguments, 1, None)).await {
+            Ok(alone) => alone,
+            Err(failure) => return CallOutcome::of(Err(failure), marks),
+        };
+        let alone = match self.stated(arguments, budget, alone, needed).await {
             Ok(alone) => alone,
             Err(failure) => return CallOutcome::of(Err(failure), marks),
         };
@@ -113,6 +151,7 @@ impl BudgetedCall<'_> {
         if fits(&marked, budget) {
             return CallOutcome::marked(marked);
         }
+        let item_bytes = length(&marked);
         let mut cap = u64::try_from(alone.len()).unwrap_or(u64::MAX).min(budget);
         loop {
             cap = cap.saturating_sub(1);
@@ -120,15 +159,91 @@ impl BudgetedCall<'_> {
                 Ok(page) => page,
                 Err(failure) => return CallOutcome::of(Err(failure), marks),
             };
-            let refused = marks.mark(&page);
-            if Outcomes::of(&page, member).listed == 0 && fits(&refused, budget) {
-                return CallOutcome::marked(refused);
+            if Outcomes::of(&page, member).listed == 0 {
+                let stated =
+                    restate_refusals(&page, |_| Some((budget, item_bytes))).unwrap_or(page);
+                let refused = marks.mark(&stated);
+                if fits(&refused, budget) {
+                    return CallOutcome::marked(refused);
+                }
             }
             if cap == 0 {
                 return Self::over_budget(marked.text().len(), budget);
             }
             cap /= 2;
         }
+    }
+
+    /// `page` with each refusal stating the figures of this call: its `budget`, and the item's marked bytes.
+    ///
+    /// The handlers refuse an item whose own bytes pass the budget, and state those, fewer than it takes here.
+    async fn stated(
+        &self,
+        arguments: &Map<String, Value>,
+        budget: u64,
+        page: String,
+        needed: &mut Needed,
+    ) -> Result<String, CallFailure> {
+        let refused = refused_items(&page);
+        if refused.is_empty() {
+            return Ok(page);
+        }
+        for item in &refused {
+            if !needed.contains_key(item)
+                && let Some(bytes) = self.item_bytes(arguments, item).await?
+            {
+                needed.insert(item.clone(), bytes);
+            }
+        }
+        let restated =
+            restate_refusals(&page, |item| needed.get(item).map(|&bytes| (budget, bytes)));
+        Ok(restated.unwrap_or(page))
+    }
+
+    /// The bytes the page of the refused item `item` takes once marked, alone on it.
+    ///
+    /// `None` when no page of the listing gets to it, or when it passes `api-response-size` before any mark:
+    /// the figures of the handlers then stand.
+    async fn item_bytes(
+        &self,
+        arguments: &Map<String, Value>,
+        item: &str,
+    ) -> Result<Option<u64>, CallFailure> {
+        // The shortest page from the start of this one that refuses the item ends on it.
+        let mut before = None;
+        let (mut low, mut high) = (1_usize, self.page_entries());
+        while low < high {
+            let size = low + (high - low) / 2;
+            let page = self.send(&page_of(arguments, size, None)).await?;
+            if refused_items(&page).iter().any(|refused| refused == item) {
+                high = size;
+            } else {
+                low = size + 1;
+                before = Some(page);
+            }
+        }
+        let mut arguments = arguments.clone();
+        if low > 1 {
+            // The page that stops short of the item gives the token the item follows.
+            if before.is_none() {
+                before = Some(self.send(&page_of(&arguments, low - 1, None)).await?);
+            }
+            let Some(token) = before.as_deref().and_then(RawCall::next_page_token) else {
+                return Ok(None);
+            };
+            set(&mut arguments, PAGE_TOKEN_MEMBERS, Value::from(token));
+        }
+        let most = self.bounds.limit(ResourceBound::ApiResponseSize);
+        let alone = self.send(&page_of(&arguments, 1, Some(most))).await?;
+        if !refused_items(&alone).is_empty() {
+            return Ok(None);
+        }
+        Ok(Some(length(&self.entry.marks().mark(&alone))))
+    }
+
+    /// The most items a page holds under the bounds of the call.
+    fn page_entries(&self) -> usize {
+        usize::try_from(self.bounds.limit(ResourceBound::PageEntries)).unwrap_or(usize::MAX)
     }
 
     /// The answer of the handlers to `body`.
@@ -177,7 +292,26 @@ impl BudgetedCall<'_> {
 }
 
 fn fits(marked: &MarkedAnswer, budget: u64) -> bool {
-    u64::try_from(marked.text().len()).is_ok_and(|length| length <= budget)
+    length(marked) <= budget
+}
+
+/// The bytes of the text of `marked`.
+fn length(marked: &MarkedAnswer) -> u64 {
+    u64::try_from(marked.text().len()).unwrap_or(u64::MAX)
+}
+
+/// The identities of the items `page` refuses, in their order.
+fn refused_items(page: &str) -> Vec<String> {
+    let Ok(Value::Object(members)) = serde_json::from_str::<Value>(page) else {
+        return Vec::new();
+    };
+    members
+        .get(REFUSALS_MEMBER)
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|refusal| refusal.get(ITEM_ID_MEMBER)?.as_str().map(str::to_owned))
+        .collect()
 }
 
 /// The arguments `arguments` asking for a page of `size` items, within `budget` bytes when stated.

@@ -83,6 +83,12 @@ pub(crate) const PAGE_SIZE_MEMBERS: [&str; 2] = ["pageSize", "page_size"];
 /// The spellings `ProtoJSON` accepts for the byte budget of a page, the canonical one first.
 pub(crate) const PAGE_BUDGET_MEMBERS: [&str; 2] = ["maxPageBytes", "max_page_bytes"];
 
+/// Member of a refused item that names it.
+pub(crate) const ITEM_ID_MEMBER: &str = "itemId";
+
+/// The spellings `ProtoJSON` accepts for the token of a page, the canonical one first.
+pub(crate) const PAGE_TOKEN_MEMBERS: [&str; 2] = ["pageToken", "page_token"];
+
 /// Member of a page that lists the items it refuses.
 pub(crate) const REFUSALS_MEMBER: &str = "refusals";
 

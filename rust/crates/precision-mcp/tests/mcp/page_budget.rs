@@ -115,6 +115,11 @@ async fn an_item_that_alone_passes_the_budget_once_marked_is_refused_by_name_and
     assert!(text_of(&refused).len() <= budget);
     assert!(listed(&page, "strings").is_empty(), "{page}");
     assert_eq!(listed(&page, "refusals").len(), 1, "{page}");
+    // The figures of the refusal are those of the call.
+    let refusal = &page["refusals"][0];
+    assert_eq!(refusal["limit"], json!(budget.to_string()), "{refusal}");
+    let attempted: usize = refusal["attempted"].as_str().unwrap().parse().unwrap();
+    assert!(attempted > budget, "{refusal}");
     let token = page["nextPageToken"].as_str().unwrap();
     let rest = harness
         .call(
@@ -198,12 +203,19 @@ async fn an_answer_without_pages_above_its_budget_once_marked_is_refused_with_it
     );
 }
 
-/// The budget an agent gives a listing whose context it protects.
-const LISTING_BUDGET: usize = 30_000;
+/// Budgets an agent gives a listing whose context it protects: one the line passes only once marked,
+/// and one it passes before any mark.
+const LISTING_BUDGETS: [usize; 2] = [30_000, 15_000];
 
 /// A function listing holds a second list, the functions holding the address, on every page.
 #[tokio::test]
 async fn a_function_listing_goes_on_past_a_line_its_marked_text_makes_too_long() {
+    for budget in LISTING_BUDGETS {
+        a_long_line_is_refused_with_the_figures_of_the_call(budget).await;
+    }
+}
+
+async fn a_long_line_is_refused_with_the_figures_of_the_call(listing_budget: usize) {
     let harness = Harness::attested().await;
     let texts = [format!("some words{}", HIDDEN.repeat(4_000))];
     let input = analysed(&harness, &texts).await;
@@ -222,16 +234,18 @@ async fn a_function_listing_goes_on_past_a_line_its_marked_text_makes_too_long()
     let mut lines = Vec::new();
     let mut refusals = Vec::new();
     let mut token = String::new();
+    let mut before_refusal = String::new();
 
     loop {
         let result = harness
-            .call("disassemble-function", ask(LISTING_BUDGET, &token))
+            .call("disassemble-function", ask(listing_budget, &token))
             .await;
         let page = answer(&result);
-        assert!(text_of(&result).len() <= LISTING_BUDGET);
+        assert!(text_of(&result).len() <= listing_budget);
         assert_eq!(listed(&page, "containingFunctions").len(), 1, "{page}");
         lines.extend(listed(&page, "lines").iter().cloned());
         if !listed(&page, "refusals").is_empty() {
+            before_refusal = token.clone();
             refusals.extend(listed(&page, "refusals").iter().cloned());
         }
         match page.get("nextPageToken").and_then(Value::as_str) {
@@ -248,4 +262,15 @@ async fn a_function_listing_goes_on_past_a_line_its_marked_text_makes_too_long()
         json!(SMALL_IMAGE_TEXT_ADDRESS.to_string())
     );
     assert_eq!(lines.len(), 2, "{lines:?}");
+    // The figures are those of the call: its budget, and the bytes that pass the line.
+    assert_eq!(refusals[0]["limit"], json!(listing_budget.to_string()));
+    let attempted: usize = refusals[0]["attempted"].as_str().unwrap().parse().unwrap();
+    assert!(attempted > listing_budget, "{attempted}");
+    let raised = harness
+        .call("disassemble-function", ask(attempted, &before_refusal))
+        .await;
+    let page = answer(&raised);
+    assert!(listed(&page, "refusals").is_empty(), "{page}");
+    assert!(!listed(&page, "lines").is_empty(), "{page}");
+    assert!(text_of(&raised).len() <= attempted);
 }
