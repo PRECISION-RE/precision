@@ -367,3 +367,105 @@ fn a_repository_above_the_project_with_sha_256_object_names_is_read() {
     assert_eq!(found.len(), 1, "{found:?}");
     assert!(found[0].in_index && found[0].in_tip, "{found:?}");
 }
+
+/// Runs `git` with `input` on its standard input and returns what it printed, without its end of line.
+fn git_fed(root: &Path, arguments: &[&str], input: &[u8]) -> String {
+    let mut child = Command::new("git")
+        .args(arguments)
+        .current_dir(root)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(input).unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success(), "git {arguments:?}");
+    String::from_utf8(output.stdout).unwrap().trim().to_owned()
+}
+
+/// Commits a tree that holds a file under each of `names`, and returns the blob they all hold.
+/// git writes no such tree from a working tree on every system, and `mktree` records it as it is told.
+fn commit_names(root: &Path, names: &[String]) -> String {
+    let blob = git_fed(root, &["hash-object", "-w", "--stdin"], b"{}");
+    let entries: Vec<u8> = names
+        .iter()
+        .flat_map(|name| format!("100644 blob {blob}\t{name}\0").into_bytes())
+        .collect();
+    let tree = git_fed(root, &["mktree", "-z"], &entries);
+    let commit = git(root, &["commit-tree", "-m", "names", &tree]);
+    git(root, &["update-ref", "HEAD", commit.trim()]);
+    blob
+}
+
+/// Puts each of `names` in the index, as git of another system writes it.
+fn index_names(root: &Path, names: &[String], blob: &str) {
+    let repository = gix::open(root).unwrap();
+    let id = gix::ObjectId::from_hex(blob.as_bytes()).unwrap();
+    let mut index = repository
+        .index_from_tree(&repository.empty_tree().id)
+        .unwrap();
+    for name in names {
+        index.dangerously_push_entry(
+            gix::index::entry::Stat::default(),
+            id,
+            gix::index::entry::Flags::empty(),
+            gix::index::entry::Mode::FILE,
+            gix::bstr::BStr::new(name),
+        );
+    }
+    index.sort_entries();
+    index
+        .write(
+            gix::index::write::Options::default(),
+            gix::fs::SharedPermissions::Umask,
+        )
+        .unwrap();
+}
+
+/// Names that Windows reads as whole paths. Those built on `root` lead to its local state, so that the folder would
+/// be found tracked, which nothing tracks, if one of them reached the file system.
+fn names_that_are_paths(root: &Path) -> Vec<String> {
+    let root = root.display().to_string().replace('/', r"\");
+    // A `~`, as a short name of the system holds, has a name asked to the file system whatever else it spells.
+    let state = format!(r"{root}\no~\..\{LOCAL_STATE_DIRECTORY}");
+    vec![
+        format!(r"no~\..\{LOCAL_STATE_DIRECTORY}"),
+        state.clone(),
+        format!(r"\\.\{state}"),
+        r"\\localhost\pipe\precision-test~1".to_owned(),
+        r"C:precision~1".to_owned(),
+    ]
+}
+
+#[test]
+fn a_recorded_name_that_is_a_path_is_the_name_of_no_entry() {
+    let repository = TestRepository::new();
+    let root = repository.root();
+    fs::create_dir_all(root.join(LOCAL_STATE_DIRECTORY)).unwrap();
+    let names = names_that_are_paths(root);
+    let blob = commit_names(root, &names);
+    assert_eq!(tracked(&repository.connector, root), []);
+
+    index_names(root, &names, &blob);
+    assert_eq!(tracked(&repository.connector, root), []);
+}
+
+/// Among names that are paths, a spelling of the folder is still found, in the tip and in the index.
+#[cfg(windows)]
+#[test]
+fn a_spelling_of_the_folder_is_found_beside_names_that_are_paths() {
+    for spelled in [".precision::$INDEX_ALLOCATION", ".precision."] {
+        let repository = TestRepository::new();
+        let root = repository.root();
+        fs::create_dir_all(root.join(LOCAL_STATE_DIRECTORY)).unwrap();
+        let mut names = names_that_are_paths(root);
+        names.push(spelled.to_owned());
+        let blob = commit_names(root, &names);
+        index_names(root, &names, &blob);
+
+        let found = tracked(&repository.connector, root);
+        assert_eq!(found.len(), 1, "{spelled}: {found:?}");
+        assert_eq!(found[0].path, spelled);
+        assert!(found[0].in_index && found[0].in_tip, "{found:?}");
+    }
+}

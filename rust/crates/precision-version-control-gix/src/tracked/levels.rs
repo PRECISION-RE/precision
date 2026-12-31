@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use gix::ObjectId;
 use gix::bstr::{BStr, BString, ByteSlice};
@@ -168,6 +168,10 @@ impl<'path> Way<'path> {
             return None;
         }
         let written = disk_name(name);
+        // Joined to a folder, anything else leads where its author chose, a share included.
+        if !is_one_name(&written) {
+            return None;
+        }
         let mut recorded = spelled.recorded.clone();
         if !recorded.is_empty() {
             recorded.push(PATH_SEPARATOR);
@@ -193,6 +197,15 @@ impl<'path> Way<'path> {
     }
 }
 
+/// Whether this system reads `name` as the name of one entry of a folder, not as a path, a drive, a share or a device.
+fn is_one_name(name: &OsStr) -> bool {
+    let mut components = Path::new(name).components();
+    matches!(
+        (components.next(), components.next()),
+        (Some(Component::Normal(only)), None) if only == name
+    )
+}
+
 /// Whether some file system could read `name` as `expected`, `None` standing for a name that is not text.
 /// What cannot be compared here matches: a name outside ASCII folds and composes as each system decides.
 /// Of two names of ASCII, another case, dots or spaces after it, the name of a stream or a short name of the system
@@ -215,7 +228,55 @@ fn could_name(name: Option<&str>, expected: Option<&str>) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::could_name;
+    use std::ffi::OsStr;
+
+    use gix::bstr::ByteSlice;
+
+    use super::{could_name, disk_name, is_one_name};
+
+    #[test]
+    fn what_a_system_reads_as_more_than_one_name_is_the_name_of_no_entry() {
+        for name in ["", ".", "..", "a/b", "a/", "/a", "../.precision"] {
+            assert!(!is_one_name(OsStr::new(name)), "{name:?}");
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn on_windows_a_separator_a_drive_a_share_or_a_device_makes_no_name() {
+        for name in [
+            r"a\b",
+            r"a\",
+            r"\a",
+            r"a\.",
+            "C:",
+            "C:a",
+            r"C:\Users",
+            r"\\localhost\pipe\a~1",
+            r"\\?\C:\a",
+            r"\\.\pipe\a",
+        ] {
+            assert!(!is_one_name(OsStr::new(name)), "{name:?}");
+        }
+    }
+
+    #[test]
+    fn a_spelling_of_the_folder_is_one_name() {
+        for name in [
+            ".precision",
+            "PRECIS~1",
+            ".precision.",
+            ".precision .",
+            ".precision::$INDEX_ALLOCATION",
+            ".preci\u{200c}sion",
+        ] {
+            assert!(is_one_name(OsStr::new(name)), "{name:?}");
+        }
+        // Bytes that are no text are one name too.
+        for bytes in [&b"caf\xe9"[..], b"x\x85y", b".precision\xff"] {
+            assert!(is_one_name(&disk_name(bytes.as_bstr())), "{bytes:?}");
+        }
+    }
 
     #[test]
     fn every_spelling_a_system_could_read_as_the_folder_is_asked_to_it() {
