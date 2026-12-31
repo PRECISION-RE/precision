@@ -48,10 +48,4 @@ pub enum CacheError {
         /// Namespaces already counted.
         current: u64,
     },
-    /// The write order of the newest cache row cannot be represented.
-    #[error("derived cache write order overflows at {current}")]
-    WriteOrderOverflow {
-        /// Highest write order already stored.
-        current: u64,
-    },
 }

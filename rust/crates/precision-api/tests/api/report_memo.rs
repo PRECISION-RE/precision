@@ -7,9 +7,12 @@ use precision_contract::precision::analysis::v1::{
     AnalyzeStaticRequest, AnalyzeStaticResponse, AnalyzeStaticView,
 };
 use precision_contract::precision::annotation::v1::ReturnBehavior;
+use precision_journal::constants::CACHE_STAMPS_TABLE;
 use precision_operations::constants::IN_FLIGHT_FILE_NAME;
 use precision_operations::{OperationsConfig, QueryView, ReportLookup, ReportParameters};
 use precision_resource_bounds::{ResourceBound, ResourceBounds};
+use precision_store::{Store, StoreRead, StoreWriter};
+use precision_store_redb::RedbStore;
 
 use crate::support::queries::{Analysed, file, no_return};
 use crate::support::query_images::{CALLEE, reference_image};
@@ -219,6 +222,90 @@ async fn a_damaged_report_names_only_its_publication_and_bytes_and_can_be_rebuil
         original.report().stored().identity.content()
     );
     assert_eq!(journal.last_sequence().unwrap(), before);
+}
+
+/// Replaces the one stored stamp with bytes that no longer decode, while the project is closed.
+fn damage_the_stamp(analysed: Analysed) -> Analysed {
+    let Analysed { harness, input } = analysed;
+    let directory = harness.into_directory();
+    let store = RedbStore::open(&directory.root().join(".precision").join("state.redb")).unwrap();
+    let mut writer = store.write().unwrap();
+    let row = writer
+        .last(CACHE_STAMPS_TABLE)
+        .unwrap()
+        .expect("a published report");
+    writer
+        .put(
+            CACHE_STAMPS_TABLE,
+            row.key(),
+            br#"{"do-not-leak":"secret"}"#,
+        )
+        .unwrap();
+    writer.commit().unwrap();
+    drop(store);
+    Analysed {
+        harness: Harness::open_directory(
+            directory,
+            OperationsConfig::builder().build(),
+            attested_native_parts(),
+        ),
+        input,
+    }
+}
+
+/// A damaged stamp refuses its own report by name and leaves every other report alone.
+#[tokio::test]
+async fn a_damaged_stamp_refuses_its_report_by_name_and_blocks_no_other() {
+    use crate::support::human;
+    use precision_api::RawCall;
+
+    let analysed = damage_the_stamp(Analysed::new(&reference_image()).await);
+    // Another report of the project is published beside the damaged row.
+    analysed.analyse(Some(5)).await;
+    assert!(view(&analysed, 5).is_some());
+
+    let mut named = None;
+    for method in [
+        "/precision.query.v1.QueryService/ListFunctions",
+        "/precision.analysis.v1.AnalysisService/AnalyzeStatic",
+    ] {
+        let failure = RawCall::send(
+            &analysed.harness.transport,
+            &human("cli", "alice"),
+            method,
+            &serde_json::json!({"input": analysed.input}).to_string(),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(failure.code(), "failed_precondition", "{failure:?}");
+        let message = failure.message().unwrap();
+        assert!(!message.contains("do-not-leak"), "{message}");
+        let (report, content) = message
+            .strip_prefix("stored report ")
+            .and_then(|rest| rest.split_once(" has a damaged stamp beside content "))
+            .expect("the refusal names the report");
+        let identities = (
+            report.parse::<InputIdentity>().unwrap(),
+            content.parse::<InputIdentity>().unwrap(),
+        );
+        assert_eq!(*named.get_or_insert(identities), identities);
+        let remedy = failure.remedy().unwrap();
+        assert!(remedy.contains("discard-report --publication <report> --content <content>"));
+    }
+
+    let (report, content) = named.unwrap();
+    let journal = analysed.harness.api.operations().project().journal();
+    assert_eq!(
+        journal
+            .discard_cached_result(report, content)
+            .unwrap()
+            .continue_value(),
+        Some(true)
+    );
+    assert!(view(&analysed, 4).is_none());
+    assert!(view(&analysed, 5).is_some());
+    analysed.analyse(None).await;
+    assert!(view(&analysed, 4).is_some());
 }
 
 /// The citation is optional: a lookup that is refused does not take the finished analysis with it.

@@ -59,15 +59,70 @@ fn assert_missing_report_remedy(project: &BinaryProject, input: &str) {
     }
 }
 
-fn change_report(project: &BinaryProject) -> InputIdentity {
+/// Bytes neither a report nor a stamp, with a key that no refusal may print.
+const UNREADABLE: &[u8] = br#"{"do-not-leak":"secret"}"#;
+
+/// Replaces the last row of `table` with unreadable bytes, while no process holds the project.
+fn overwrite_last_row(project: &BinaryProject, table: &str) {
     let store = RedbStore::open(&project.root().join(".precision").join("state.redb")).unwrap();
-    let table = TableName::new("derived-cache-results").unwrap();
+    let table = TableName::new(table).unwrap();
     let mut writer = store.write().unwrap();
     let row = writer.last(table).unwrap().expect("a published report");
-    let payload = br#"{"do-not-leak":"secret"}"#;
-    writer.put(table, row.key(), payload).unwrap();
+    writer.put(table, row.key(), UNREADABLE).unwrap();
     writer.commit().unwrap();
-    InputIdentity::of_content(payload)
+}
+
+fn change_report(project: &BinaryProject) -> InputIdentity {
+    overwrite_last_row(project, "derived-cache-results");
+    InputIdentity::of_content(UNREADABLE)
+}
+
+#[test]
+#[ignore = "requires an independently produced native workspace bundle"]
+fn the_packaged_cli_names_a_damaged_stamp_and_serves_the_other_reports() {
+    let executable = supplied_executable("PACKAGED_PRECISION_EXE");
+    let project = BinaryProject::with_executable(&executable);
+    let input = project.load_small_image();
+    let analyse = [
+        "--mode",
+        "direct",
+        "analyze-static",
+        "--input",
+        &input,
+        "--view",
+        "summary",
+    ];
+    let list = ["--mode", "direct", "list-functions", "--input", &input];
+    let other = ["--minimum-string-characters", "5"];
+    project.succeed(&analyse);
+    let expected = project.succeed(&list);
+    overwrite_last_row(&project, "derived-cache-stamps");
+
+    // Another report of the project is stored and read beside the damaged row.
+    project.succeed(&[&analyse[..], &other].concat());
+    project.succeed(&[&list[..], &other].concat());
+
+    let mut named = None;
+    for command in [&list[..], &analyse[..]] {
+        let refused = project.run(command);
+        assert!(!refused.status.success());
+        let message = stderr(&refused);
+        println!("{command:?}\n{message}");
+        assert!(message.contains("discard-report"), "{message}");
+        // A direct command prints its local log on the same stream, before the refusal.
+        let (report, content) = message
+            .split_once("failed_precondition: stored report ")
+            .and_then(|(_, rest)| rest.split_once(" has a damaged stamp beside content "))
+            .expect("the refusal names the report");
+        let content = content.split_whitespace().next().unwrap();
+        let identities = (report.to_owned(), content.to_owned());
+        assert_eq!(*named.get_or_insert(identities.clone()), identities);
+    }
+    let (report, content) = named.unwrap();
+    project.succeed(&discard(&report, &content));
+    project.succeed(&analyse);
+    assert_eq!(project.succeed(&list), expected);
+    project.succeed(&[&list[..], &other].concat());
 }
 
 #[test]

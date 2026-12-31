@@ -197,7 +197,10 @@ impl ErrorCodes {
                 Some(precision_operations::StaticCacheError::StoredPayload { .. })
             ) || matches!(
                 cause.downcast_ref::<precision_journal::CacheError>(),
-                Some(precision_journal::CacheError::ContentMismatch { .. })
+                Some(
+                    precision_journal::CacheError::ContentMismatch { .. }
+                        | precision_journal::CacheError::DamagedStamp { .. }
+                )
             )
         })
     }
@@ -821,8 +824,12 @@ mod tests {
                 ErrorCode::ResourceExhausted,
             ),
             (
-                JournalError::Cache(CacheError::WriteOrderOverflow { current: u64::MAX }),
-                ErrorCode::Internal,
+                JournalError::Cache(CacheError::DamagedStamp {
+                    publication: InputIdentity::of_content(b"publication"),
+                    content: InputIdentity::of_content(b"content"),
+                    source: precision_project_format::RecordError::MemberNameMissing,
+                }),
+                ErrorCode::FailedPrecondition,
             ),
             (
                 JournalError::SequenceKeyEncoding { key: vec![255] },
@@ -845,7 +852,7 @@ mod tests {
                 JournalError::Cache(cache) => {
                     assert!(matches!(
                         cache,
-                        CacheError::Bound(_) | CacheError::WriteOrderOverflow { .. }
+                        CacheError::Bound(_) | CacheError::DamagedStamp { .. }
                     ));
                     if matches!(cache, CacheError::Bound(_)) {
                         assert!(
