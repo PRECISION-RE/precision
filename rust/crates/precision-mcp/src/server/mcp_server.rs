@@ -1,7 +1,7 @@
 use std::future::Future;
 use std::sync::Arc;
 
-use precision_api::TaskTransport;
+use precision_api::{TaskOperation, TaskTransport};
 use precision_attribution::AttributionRecord;
 use precision_resource_bounds::ResourceBounds;
 use precision_transport::LocalTransport;
@@ -28,7 +28,7 @@ use crate::constants::{SERVER_INSTRUCTIONS, SERVER_NAME};
 /// in the headers, so the answer is the one the command line gets. A long operation runs as a task when the client
 /// declares the tasks extension.
 /// The tasks live in the server.
-/// It has the daemon follow their calls, answers about them and cancels them as the session ends.
+/// It has the daemon follow their calls, answers the task tools about them and cancels them as the session ends.
 #[derive(Debug, Clone)]
 pub struct McpServer {
     catalog: Arc<ToolCatalog>,
@@ -132,10 +132,13 @@ impl ServerHandler for McpServer {
             bounds: &self.bounds,
             cancellation: None,
         };
-        let result = call
-            .answer(&body)
-            .await
-            .unwrap_or_else(CallOutcome::cancelled);
+        let result = match TaskOperation::of(&entry.operation().path()) {
+            Some(operation) => self.session.answer(operation, &call, &body).await?,
+            None => call
+                .answer(&body)
+                .await
+                .unwrap_or_else(CallOutcome::cancelled),
+        };
         Ok(CallToolResponse::Complete(result))
     }
 

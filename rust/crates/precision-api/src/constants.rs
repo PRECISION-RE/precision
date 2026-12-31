@@ -38,6 +38,12 @@ pub const MAX_TASKS: usize = 1024;
 /// Format of the text of a task time: RFC 3339 in UTC with millisecond precision.
 pub const RFC3339_MILLISECOND_FORMAT: &str = "%Y-%m-%dT%H:%M:%S%.3fZ";
 
+/// Start of a cursor that resumes the tasks a surface holds itself.
+pub(crate) const OWN_LIST_CURSOR: &str = "own:";
+
+/// Start of a cursor that resumes the tasks of the daemon; alone, it names the start of that list.
+pub(crate) const DAEMON_LIST_CURSOR: &str = "daemon:";
+
 /// Header that states the task a request is made under, so that the daemon follows it and can cancel it.
 pub const TASK_HEADER: &str = "precision-task";
 

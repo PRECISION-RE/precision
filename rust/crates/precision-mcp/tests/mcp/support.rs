@@ -90,6 +90,13 @@ impl Loader for GatedLoader {
 impl Harness {
     /// A harness with the tasks extension whose loads wait at a gate.
     pub(crate) async fn with_gated_loader() -> (Self, LoadGate) {
+        Self::with_gated_loader_bounded(precision_resource_bounds::ResourceBounds::default()).await
+    }
+
+    /// [`Self::with_gated_loader`] with the bounds of the daemon and of its server set to `bounds`.
+    pub(crate) async fn with_gated_loader_bounded(
+        bounds: precision_resource_bounds::ResourceBounds,
+    ) -> (Self, LoadGate) {
         let (arrived, at_gate) = mpsc::channel();
         let (release, gate) = mpsc::channel();
         let (left, gone) = mpsc::channel();
@@ -102,19 +109,39 @@ impl Harness {
             .primary_decoder(Arc::new(IcedDecoder))
             .secondary_decoder(Arc::new(YaxpeaxDecoder))
             .build();
-        let harness = Self::build_with_parts(
-            true,
-            human("mcp", "alice"),
-            precision_resource_bounds::ResourceBounds::default(),
-            parts,
-        )
-        .await;
+        let harness = Self::build_over(true, human("mcp", "alice"), bounds, bounds, parts).await;
         let gate = LoadGate {
             arrived: at_gate,
             release,
             left: gone,
         };
         (harness, gate)
+    }
+
+    /// Another session over the daemon of the harness, its client declaring the tasks extension.
+    pub(crate) async fn another_session(
+        &self,
+        bounds: precision_resource_bounds::ResourceBounds,
+    ) -> TestClient {
+        let server = McpServer::builder()
+            .catalog(catalog())
+            .transport(LocalTransport::in_process(self.api.service()))
+            .defaults(human("mcp", "bob"))
+            .bounds(bounds)
+            .version("0.0.0")
+            .build();
+        let (server_transport, client_transport) = tokio::io::duplex(1 << 16);
+        tokio::spawn(async move {
+            let running = server.serve(server_transport).await.unwrap();
+            running.waiting().await.unwrap();
+        });
+        ClientConfig::new(
+            ClientCapabilities::builder().enable_tasks().build(),
+            Implementation::from_build_env(),
+        )
+        .serve(client_transport)
+        .await
+        .unwrap()
     }
 
     /// A harness whose client does not declare the tasks extension.
@@ -184,6 +211,18 @@ impl Harness {
         bounds: precision_resource_bounds::ResourceBounds,
         parts: AnalysisParts,
     ) -> Self {
+        let daemon = precision_resource_bounds::ResourceBounds::default();
+        Self::build_over(tasks, defaults, bounds, daemon, parts).await
+    }
+
+    /// A harness whose server has the bounds `bounds` and whose daemon has the bounds `daemon`.
+    async fn build_over(
+        tasks: bool,
+        defaults: AttributionRecord,
+        bounds: precision_resource_bounds::ResourceBounds,
+        daemon: precision_resource_bounds::ResourceBounds,
+        parts: AnalysisParts,
+    ) -> Self {
         let directory = ProjectDirectory::new();
         let options = OpenOptions::builder()
             .create(true)
@@ -210,7 +249,7 @@ impl Harness {
         let std::ops::ControlFlow::Continue(operations) = Operations::builder()
             .project(*project)
             .parts(parts)
-            .config(OperationsConfig::builder().build())
+            .config(OperationsConfig::builder().bounds(daemon).build())
             .context(authority.context())
             .build()
             .unwrap()

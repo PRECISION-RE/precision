@@ -9,9 +9,9 @@ use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, CancelTaskParams, GetTaskParams, Task,
     TaskStatus,
 };
-use serde_json::json;
+use serde_json::{Value, json};
 
-use crate::support::{DISASSEMBLE_LINEAR_PATH, Harness, human, object, text_of};
+use crate::support::{DISASSEMBLE_LINEAR_PATH, Harness, TestClient, human, object, text_of};
 
 const SECTION: &str = ".text";
 
@@ -234,6 +234,13 @@ async fn a_cancellation_after_the_end_leaves_the_task_completed_with_its_result(
     assert_eq!(task.status, TaskStatus::Completed, "{task:?}");
     assert_eq!(result["isError"], json!(false));
     assert!(harness.entity_text().contains(&identity.to_string()));
+    // The task tools answer the response of the operation, as the contract states it.
+    let asked = harness.call("task", json!({ "taskId": task_id })).await;
+    let answer: Value = serde_json::from_str(&text_of(&asked)).unwrap();
+    assert_eq!(answer["task"]["status"], json!("TASK_STATUS_COMPLETED"));
+    let response = answer["task"]["resultJson"]["mixedText"].as_str().unwrap();
+    let response: Value = serde_json::from_str(response).unwrap();
+    assert_eq!(response["input"], json!(identity.to_string()), "{response}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -274,4 +281,117 @@ async fn a_session_that_closes_while_a_load_works_stops_it_before_it_adds_anythi
         "the server ended while its task still worked"
     );
     drop(directory);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_task_tools_answer_about_the_tasks_of_the_session() {
+    let (harness, gate) = Harness::with_gated_loader().await;
+    let (path, identity) = harness.directory.write_small_image("listed.exe");
+    let task_id = start_load(&harness, &path).await;
+    gate.arrived.recv_timeout(PATIENCE).unwrap();
+    let ask = json!({ "taskId": task_id });
+    let status = |result: &CallToolResult| {
+        assert_eq!(result.is_error, Some(false), "{result:?}");
+        let answer: Value = serde_json::from_str(&text_of(result)).unwrap();
+        answer["task"]["status"].clone()
+    };
+
+    let working = harness.call("task", ask.clone()).await;
+    let listed = harness.call("tasks", json!({})).await;
+    let asked = harness.call("task-cancel", ask.clone()).await;
+
+    assert_eq!(status(&working), json!("TASK_STATUS_WORKING"));
+    assert!(text_of(&listed).contains(&task_id), "{}", text_of(&listed));
+    assert_eq!(status(&asked), json!("TASK_STATUS_WORKING"));
+    assert!(text_of(&asked).contains("cancellation requested"));
+
+    cancellation_reached_the_daemon(&harness, &task_id).await;
+    gate.release.send(()).unwrap();
+    ended(&harness, &task_id).await;
+    let after = harness.call("task", ask).await;
+
+    assert_eq!(status(&after), json!("TASK_STATUS_CANCELLED"));
+    assert!(!harness.entity_text().contains(&identity.to_string()));
+}
+
+/// Starts the load of `path` as a task of the session of `client`.
+async fn load_in(client: &TestClient, path: &Path) -> String {
+    let request = CallToolRequestParams::new("load")
+        .with_arguments(object(json!({ "path": path.to_str().unwrap() })));
+    let response = client.call_tool_once(request).await.unwrap();
+    let CallToolResponse::Task(created) = response else {
+        panic!("a task is expected, got {response:?}");
+    };
+    created.task.task_id
+}
+
+async fn ended_in(client: &TestClient, task_id: &str) {
+    tokio::time::timeout(PATIENCE, async {
+        while !client
+            .peer()
+            .get_task(GetTaskParams::new(task_id))
+            .await
+            .unwrap()
+            .task
+            .task
+            .status
+            .is_terminal()
+        {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the task must end");
+}
+
+/// Most pages a walk of five tasks may take before the test calls it endless.
+const PAGE_PATIENCE: usize = 20;
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_listing_of_tasks_ends_and_holds_each_task_of_every_session_once() {
+    let bounds = precision_resource_bounds::ResourceBounds::builder()
+        .page_entries(1)
+        .build();
+    let (harness, gate) = Harness::with_gated_loader_bounded(bounds).await;
+    let other = harness.another_session(bounds).await;
+    let (path, _) = harness.directory.write_small_image("listed.exe");
+    let mut started = Vec::new();
+    for client in [&harness.client, &other, &harness.client, &other] {
+        let task = load_in(client, &path).await;
+        gate.arrived.recv_timeout(PATIENCE).unwrap();
+        gate.release.send(()).unwrap();
+        ended_in(client, &task).await;
+        started.push(task);
+    }
+    // One more of this session works while the first page is read and ends before the second.
+    let working = load_in(&harness.client, &path).await;
+    gate.arrived.recv_timeout(PATIENCE).unwrap();
+    started.push(working.clone());
+
+    let mut listed = Vec::new();
+    let mut cursor: Option<String> = None;
+    for page in 0..PAGE_PATIENCE {
+        let arguments = cursor
+            .as_ref()
+            .map_or_else(|| json!({}), |cursor| json!({ "cursor": cursor }));
+        let result = harness.call("tasks", arguments).await;
+        assert_eq!(result.is_error, Some(false), "{result:?}");
+        let answer: Value = serde_json::from_str(&text_of(&result)).unwrap();
+        for task in answer["tasks"].as_array().into_iter().flatten() {
+            listed.push(task["taskId"].as_str().unwrap().to_owned());
+        }
+        if page == 0 {
+            gate.release.send(()).unwrap();
+            ended_in(&harness.client, &working).await;
+        }
+        cursor = answer["nextCursor"].as_str().map(str::to_owned);
+        if cursor.is_none() {
+            break;
+        }
+    }
+
+    assert_eq!(cursor, None, "the walk must end: {listed:?}");
+    listed.sort();
+    started.sort();
+    assert_eq!(listed, started);
 }

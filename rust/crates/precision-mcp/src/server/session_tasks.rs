@@ -2,22 +2,25 @@ use std::thread;
 
 use connectrpc::{ConnectError, ErrorCode};
 use precision_api::constants::CANCELLED_CALL_MESSAGE;
-use precision_api::{RawCall, TaskRuntime, TaskSnapshot, TaskTransport};
+use precision_api::{
+    RawCall, TaskAnswers, TaskOperation, TaskRuntime, TaskSnapshot, TaskTransport,
+};
 use precision_attribution::AttributionRecord;
 use precision_resource_bounds::ResourceBounds;
 use precision_transport::LocalTransport;
 use rmcp::ErrorData as McpError;
-use rmcp::model::{CreateTaskResult, GetTaskResult};
+use rmcp::model::{CallToolResult, CreateTaskResult, GetTaskResult};
 use tokio::runtime::{Handle, RuntimeFlavor};
 
 use super::budgeted_call::BudgetedCall;
+use super::call_outcome::CallOutcome;
 use super::task_view::TaskView;
 use crate::catalog::CatalogTool;
 use crate::constants::{FIRST_CANCELLATION_PAUSE, LONGEST_CANCELLATION_PAUSE, NOT_FOUND_CODE};
 
 /// The tasks of one session of the server.
 ///
-/// The session runs them, answers `tasks/get` and ends them with itself.
+/// The session runs them, answers about them and ends them with itself.
 /// The daemon follows their calls, so that a cancellation reaches the work.
 #[derive(Debug)]
 pub(super) struct SessionTasks {
@@ -96,6 +99,69 @@ impl SessionTasks {
             self.tell_the_daemon(snapshot.id().to_owned());
         }
         Ok(snapshot)
+    }
+
+    /// The answer of a task operation: the daemon's, with the tasks of the session as the session holds them.
+    pub(super) async fn answer(
+        &self,
+        operation: TaskOperation,
+        call: &BudgetedCall<'_>,
+        body: &str,
+    ) -> Result<CallToolResult, McpError> {
+        let own = TaskAnswers::named_task(body).filter(|id| self.runtime.get(id).is_some());
+        let about = |task: &TaskSnapshot| {
+            TaskAnswers::about(&Self::shown(task))
+                .map(|answer| call.give(body, &answer))
+                .map_err(|error| McpError::internal_error(error.to_string(), None))
+        };
+        match (operation, own) {
+            (TaskOperation::Get, Some(id)) => {
+                about(&self.runtime.get(&id).ok_or_else(|| Self::unknown(&id))?)
+            }
+            (TaskOperation::Cancel, Some(id)) => about(&self.cancel(&id)?),
+            (TaskOperation::Get | TaskOperation::Cancel, None) => Ok(call
+                .answer(body)
+                .await
+                .unwrap_or_else(CallOutcome::cancelled)),
+            (TaskOperation::List, _) => self.list(call, body).await,
+        }
+    }
+
+    async fn list(&self, call: &BudgetedCall<'_>, body: &str) -> Result<CallToolResult, McpError> {
+        let path = call.path();
+        let daemon = |asked: String| {
+            let path = &path;
+            async move {
+                RawCall::send_bounded(call.transport, call.who, path, &asked, &self.bounds).await
+            }
+        };
+        let listed = TaskAnswers::listed(&self.runtime, body, &self.bounds, Self::shown, daemon)
+            .await
+            .map_err(|error| McpError::internal_error(error.to_string(), None))?;
+        Ok(match listed {
+            Ok(answer) => call.give(body, &answer),
+            Err(failure) => CallOutcome::of(Err(failure), call.entry.marks()),
+        })
+    }
+
+    /// `task` as the task operations answer it.
+    ///
+    /// A task of the session keeps the whole result of its tool call, which `tasks/get` gives.
+    /// The operations answer its text: the response of the operation or its refusal.
+    fn shown(task: &TaskSnapshot) -> TaskSnapshot {
+        let text = task.result_json().and_then(|result| {
+            let result: CallToolResult = serde_json::from_str(result).ok()?;
+            let block = result.content.first()?;
+            Some(block.as_text()?.text.clone())
+        });
+        TaskSnapshot::builder()
+            .id(task.id().to_owned())
+            .status(task.status())
+            .message(task.message().to_owned())
+            .created_at(task.created_at())
+            .updated_at(task.updated_at())
+            .maybe_result_json(text)
+            .build()
     }
 
     /// Asks the daemon to cancel the call of the task `id`, until it follows it or the task ended.

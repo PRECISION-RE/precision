@@ -48,7 +48,7 @@ pub use request_target::RequestTarget;
 pub use response::{BodylessRefusalService, RequestServiceError};
 pub use services::{
     AnalysisHandlers, AnnotationHandlers, ApiState, NativeAnalysisHandlers, ProjectHandlers,
-    QueryHandlers, StoreLifecycleHandlers, TaskHandlers,
+    QueryHandlers, StoreLifecycleHandlers, TaskAnswers, TaskHandlers, TaskOperation,
 };
 pub use switchable_dispatcher::SwitchableDispatcher;
 pub use tasks::{TaskRuntime, TaskSnapshot, TaskStatus, TaskTimeError};

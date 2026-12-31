@@ -101,6 +101,22 @@ impl BudgetedCall<'_> {
         Some(Self::over_budget(marked.text().len(), budget))
     }
 
+    /// The result of `answer`, marked, within the budget of the call of `body`.
+    pub(super) fn give(&self, body: &str, answer: &str) -> CallToolResult {
+        let marked = self.entry.marks().mark(answer);
+        let budget = self.budget(body);
+        if fits(&marked, budget) {
+            CallOutcome::marked(marked)
+        } else {
+            Self::over_budget(marked.text().len(), budget)
+        }
+    }
+
+    /// The path of the operation the call reaches.
+    pub(super) fn path(&self) -> String {
+        self.entry.operation().path()
+    }
+
     /// Whether the task of the call was asked to cancel.
     fn asked_to_cancel(&self) -> bool {
         self.cancellation.is_some_and(Cancellation::requested)
