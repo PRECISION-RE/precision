@@ -471,7 +471,7 @@ pub enum JournalError {
         source: io::Error,
     },
     /// Physical canonical bytes could not be admitted or read before materialization.
-    #[error("the physical project file {path} could not be read within its bounds")]
+    #[error("the physical project file {path} could not be read within its bounds{}", way_out(.source))]
     PhysicalFileRead {
         /// Canonical file whose current bytes remain unchanged.
         path: PathBuf,
@@ -676,6 +676,19 @@ impl JournalError {
             Self::NamespaceFenceRefused { .. } => Some("namespace-fence"),
             _ => None,
         }
+    }
+}
+
+/// What a user does about a file of the tree that is above the bound on its size.
+fn way_out(source: &precision_project_format::ReadError) -> String {
+    use precision_resource_bounds::ResourceBoundError;
+
+    match source {
+        precision_project_format::ReadError::Bound(ResourceBoundError::LimitReached {
+            bound,
+            ..
+        }) => format!("; move it elsewhere, or raise the bound {}", bound.name()),
+        _ => String::new(),
     }
 }
 

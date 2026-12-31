@@ -10,6 +10,7 @@ use precision_cut_points::CutAt;
 use precision_journal::constants::JOURNAL_COMMITTED_BEFORE_MATERIALIZATION;
 use precision_journal::{DivergenceChoice, JournalError, RecoveryConflict, Sequence};
 use precision_project_format::EntityFile;
+use precision_resource_bounds::ResourceBounds;
 
 use crate::common::{Project, assert_request, element, name_claim, record, revision};
 
@@ -386,4 +387,27 @@ fn a_choice_that_stops_at_a_later_file_still_names_the_versions_it_kept() {
     let message = chain(&error);
     let name = kept.file_name().unwrap().to_str().unwrap();
     assert!(message.contains(name), "{message}");
+}
+
+#[test]
+fn a_file_above_the_bound_names_the_ways_out() {
+    let project = stopped_project();
+    let path = project.file_of(ADDRESS);
+    let size = fs::metadata(&path).unwrap().len();
+    let limit = size + 1024;
+    fs::write(&path, vec![b' '; usize::try_from(limit).unwrap() + 1]).unwrap();
+    let project = project.reopened_with_bounds(
+        ResourceBounds::builder()
+            .project_file_size_bytes(limit)
+            .build(),
+    );
+
+    let inspected = chain(&project.journal.pending_divergence(None).unwrap_err());
+    let replayed = chain(&project.recover().unwrap_err());
+
+    for message in [inspected, replayed] {
+        for part in ["move it", "project-file-size"] {
+            assert!(message.contains(part), "{part}: {message}");
+        }
+    }
 }
