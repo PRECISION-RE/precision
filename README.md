@@ -1,7 +1,9 @@
 # ![PRECISION](https://github.com/PRECISION-RE/branding/releases/latest/download/banner-profile.png)
 
 PRECISION is a reverse engineering platform written in Rust.  
-Each project keeps the input, analysis results, and analyst decisions together under version control.  
+A project keeps your decisions and the identity of each input under version control.  
+The input file stays where it is.  
+Analysis results are local and can be made again from the input file.  
 The current preview focuses on static analysis of 32-bit Windows PE files.
 
 - Inspect sections and imports.
@@ -12,13 +14,15 @@ The current preview focuses on static analysis of 32-bit Windows PE files.
 ## Build from source
 
 Use Rust 1.101 or later.  
-The build currently requires SSH access to the private dependencies in the [workspace manifest](Cargo.toml).
+The build fetches some dependencies of the [workspace manifest](Cargo.toml) from GitHub over SSH, so your GitHub account needs an SSH key.
 
 ```sh
 cargo build --release
 ```
 
-By default, Cargo writes the executable to `target/release/`.
+By default, Cargo writes the executable to `target/release/`.  
+Before you build a changed PRECISION, stop a running server.  
+After the build, start it again, then run `analyze-static` again.
 
 ## First analysis
 
