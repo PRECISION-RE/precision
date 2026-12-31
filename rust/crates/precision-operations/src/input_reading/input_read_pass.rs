@@ -5,6 +5,7 @@ use precision_pass_host::{Pass, PassContext, PassIdentity, PassStop};
 use precision_resource_bounds::{BoundDeclarations, BoundRole, ResourceBound};
 
 use super::InputReadError;
+use super::announced_size::AnnouncedSize;
 use super::read_stream::read_stream;
 
 /// Original file bytes admitted under the shared loading context.
@@ -13,6 +14,8 @@ pub(crate) struct InputReadPass<'a> {
     identity: PassIdentity,
     file: &'a File,
     path: &'a Path,
+    /// The `input-size` bound of the run, which the buffer of the input never passes.
+    input_size_limit: u64,
 }
 
 impl InputReadPass<'_> {
@@ -47,6 +50,10 @@ impl Pass for InputReadPass<'_> {
             })
         })?;
         context.check_bound(ResourceBound::InputSize, metadata.len())?;
-        read_stream(self.file, self.path, context).map(std::ops::ControlFlow::Continue)
+        let size = AnnouncedSize {
+            length: metadata.len(),
+            limit: self.input_size_limit,
+        };
+        read_stream(self.file, self.path, size, context).map(std::ops::ControlFlow::Continue)
     }
 }

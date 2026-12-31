@@ -153,6 +153,7 @@ impl<S: Store, V: VersionControl> Operations<S, V> {
             .identity(PassIdentity::built_in(READ_INPUT_PASS_NAME)?)
             .file(file)
             .path(path)
+            .input_size_limit(self.bounds.limit(ResourceBound::InputSize))
             .build();
         Ok(self
             .host

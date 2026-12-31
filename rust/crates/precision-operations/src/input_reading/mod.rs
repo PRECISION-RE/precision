@@ -1,3 +1,4 @@
+mod announced_size;
 mod constants;
 mod error;
 mod input_read_pass;
