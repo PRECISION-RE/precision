@@ -1,8 +1,7 @@
 use precision_attribution::{AttributionRecord, DecisionOrigin};
 use precision_claims::{
-    Claim, ClaimId, ClaimOwner, Element, FactValue, KindPolicy, OverrideTarget, Policy,
-    PolicyOverride, ProducerName, ResolvedFact, SourceActivation, SourceActivationOverride,
-    SourceSelector,
+    Claim, ClaimId, Element, FactValue, KindPolicy, OverrideTarget, Policy, PolicyOverride,
+    ResolvedFact, SourceActivation, SourceActivationOverride, SourceSelector,
 };
 use precision_journal::{ClaimEdit, EntityEdit};
 use precision_store::Store;
@@ -10,8 +9,7 @@ use precision_version_control::VersionControl;
 use std::ops::ControlFlow;
 
 use super::Operations;
-use crate::constants::PRODUCER_NAME;
-use crate::decisions::{decision_claim, decision_source};
+use crate::decisions::{decision_claim, decision_owner};
 use crate::{ChangeReceipt, OperationError};
 
 impl<S: Store, V: VersionControl> Operations<S, V> {
@@ -115,11 +113,7 @@ impl<S: Store, V: VersionControl> Operations<S, V> {
             return Ok(ControlFlow::Break(()));
         }
         let tracked = self.tracked(who);
-        let owner = ClaimOwner::builder()
-            .source(decision_source(who.decision_origin()))
-            .producer(ProducerName::new(PRODUCER_NAME)?)
-            .attribution(tracked.clone())
-            .build();
+        let owner = decision_owner(who.decision_origin(), tracked.clone())?;
         let ControlFlow::Continue(outcome) = self.project.append(
             tracked,
             vec![EntityEdit::new(
