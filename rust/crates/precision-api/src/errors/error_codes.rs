@@ -343,6 +343,9 @@ impl ErrorCodes {
     }
 
     fn hosted_source_code(source: &(dyn Error + 'static)) -> Option<ErrorCode> {
+        if source.is::<precision_pass_host::CallCancelled>() {
+            return Some(ErrorCode::Canceled);
+        }
         if let Some(read) = source.downcast_ref::<precision_operations::InputReadError>() {
             return Some(match read {
                 precision_operations::InputReadError::Read { source, .. } => {
@@ -775,6 +778,47 @@ mod tests {
                 )),
             ))
         }
+    }
+
+    #[test]
+    fn a_pass_stopped_by_the_cancellation_of_its_call_is_canceled_and_not_internal() {
+        let host = precision_pass_host::PassHost::builder()
+            .bounds(precision_resource_bounds::ResourceBounds::default())
+            .selection(precision_pass_host::PassSelection::normal())
+            .record(std::sync::Arc::new(
+                precision_pass_host::MemoryInFlightRecord::new(),
+            ))
+            .build();
+        let pass = HostedCacheBound::builder()
+            .identity(
+                precision_pass_host::PassIdentity::built_in(
+                    precision_static_analysis::RECURSIVE_ANALYSIS_PASS_NAME,
+                )
+                .unwrap(),
+            )
+            .bound(
+                precision_resource_bounds::ResourceBoundError::LimitReached {
+                    bound: precision_resource_bounds::ResourceBound::PassMemory,
+                    limit: 0,
+                    attempted: 1,
+                },
+            )
+            .build();
+        let call = precision_pass_host::Cancellation::new();
+        call.request();
+        let failure = call
+            .enter(|| {
+                host.run_with(
+                    &pass,
+                    precision_pass_host::PassTrigger::Requested,
+                    |context| context.checkpoint().map(std::ops::ControlFlow::Continue),
+                )
+            })
+            .unwrap_err();
+
+        let response = ErrorCodes::of(OperationError::Pass(Box::new(failure).into()));
+
+        assert_eq!(response.code, ErrorCode::Canceled);
     }
 
     #[test]
