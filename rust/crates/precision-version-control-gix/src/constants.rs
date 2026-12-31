@@ -48,6 +48,24 @@ pub const POST_COMMIT_HOOK: &str = "post-commit";
 /// Name of the file holding the message handed to the commit-message hook.
 pub const COMMIT_MESSAGE_FILE: &str = "COMMIT_EDITMSG";
 
+/// Name of the configuration file of a repository, in its common directory.
+pub const CONFIGURATION_FILE: &str = "config";
+
+/// Name of the configuration file of one working tree, in its git directory.
+pub const WORKTREE_CONFIGURATION_FILE: &str = "config.worktree";
+
+/// Sections of a git configuration that read another file.
+pub const INCLUDE_SECTIONS: [&str; 2] = ["include", "includeif"];
+
+/// File of a git directory that names the directory it shares its objects and references with.
+pub const COMMON_DIRECTORY_FILE: &str = "commondir";
+
+/// Files of a git directory that name other places to take objects from.
+pub const ALTERNATES_FILES: [&str; 2] = ["objects/info/alternates", "objects/info/http-alternates"];
+
+/// Key of the configuration that allows a repository of another account.
+pub const SAFE_DIRECTORY_KEY: &str = "safe.directory";
+
 /// Cut point: the objects of a checkpoint are written and flushed, and no reference has moved.
 #[cfg(feature = "fault-injection")]
 pub const CHECKPOINT_OBJECTS_WRITTEN: precision_cut_points::CutPoint =

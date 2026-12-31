@@ -2,7 +2,7 @@ use gix::ObjectId;
 use precision_version_control::{RevisionId, VersionControlError, WrittenCheckpoint};
 
 use super::new_objects;
-use crate::repository::GixVersionControl;
+use crate::repository::{GixVersionControl, Owner};
 
 impl GixVersionControl {
     /// Checks the checkpoint against a fresh read of the repository: the commit and everything it newly reaches
@@ -16,7 +16,7 @@ impl GixVersionControl {
 
     /// A repository opened anew, so that nothing cached hides what is on the disk.
     fn fresh_repository(&self) -> Result<gix::Repository, VersionControlError> {
-        Self::open_repository(&self.root)
+        Self::open_repository(&self.root, Owner::AsFound)
     }
 
     /// Checks that the commit of `written` and every object it newly reaches are present and hash to their names.

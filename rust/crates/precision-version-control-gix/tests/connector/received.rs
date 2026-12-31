@@ -128,3 +128,38 @@ fn a_checkpoint_replaces_a_tracked_link_at_the_project_directory_in_the_index() 
     );
     assert_eq!(git(root, &["status", "--porcelain", "precision"]), "");
 }
+
+#[cfg(feature = "fault-injection")]
+#[test]
+fn a_repository_of_another_account_is_refused_whatever_its_own_configuration_says() {
+    let repository = TestRepository::new();
+    let root = repository.root();
+    let name = root.display().to_string().replace('\\', "/");
+    let mut config = fs::OpenOptions::new()
+        .append(true)
+        .open(root.join(".git/config"))
+        .unwrap();
+    writeln!(config, "[safe]\n\tdirectory = {name}\n\tdirectory = *").unwrap();
+    drop(config);
+
+    let refused = |error: VersionControlError| {
+        assert!(
+            matches!(&error, VersionControlError::RepositoryNotOwned { path } if path == root),
+            "{error:?}"
+        );
+    };
+    refused(GixVersionControl::open_as_foreign(root).unwrap_err());
+
+    let other = tempfile::NamedTempFile::new().unwrap();
+    fs::write(other.path(), "[safe]\n\tdirectory = *\n").unwrap();
+    let mut config = fs::OpenOptions::new()
+        .append(true)
+        .open(root.join(".git/config"))
+        .unwrap();
+    let included = other.path().display().to_string().replace('\\', "/");
+    writeln!(config, "[include]\n\tpath = {included}").unwrap();
+    drop(config);
+    refused(GixVersionControl::open_as_foreign(root).unwrap_err());
+    // The same repository owned by this account opens.
+    GixVersionControl::open(root).unwrap();
+}

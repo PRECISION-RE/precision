@@ -137,10 +137,12 @@ fn a_repository_entry_the_library_cannot_open_is_a_failure_with_its_cause() {
 
     let refused = GixVersionControl::open(directory.path());
 
-    assert!(
-        matches!(refused, Err(VersionControlError::Git { operation, .. }) if operation == "open the repository"),
-        "{refused:?}"
-    );
+    let Err(VersionControlError::RepositoryEntryBroken { entry, source }) = &refused else {
+        panic!("the entry leads to no repository: {refused:?}");
+    };
+    assert_eq!(entry, &directory.path().join(".git"));
+    // The cause is that of the library, which says what it read in the entry.
+    assert!(source.to_string().contains("this is not a repository"), "{source}");
 }
 
 #[test]
@@ -197,6 +199,9 @@ fn a_dangling_repository_link_is_damaged_rather_than_absent() {
         &RepositorySetup::new("precision merge-driver", LOCAL_STATE_DIRECTORY),
     );
 
-    assert!(matches!(refused, Err(VersionControlError::Git { .. })));
+    assert!(matches!(
+        refused,
+        Err(VersionControlError::RepositoryEntryBroken { .. })
+    ));
     assert!(fs::symlink_metadata(entry).unwrap().is_symlink());
 }

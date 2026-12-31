@@ -24,6 +24,24 @@ pub enum VersionControlError {
         /// The directory.
         path: PathBuf,
     },
+    /// The entry that makes the directory a repository leads to none, as git says of it.
+    #[error("{entry} leads to no repository, and nothing else in the directory is used as one")]
+    RepositoryEntryBroken {
+        /// The `.git` of the working tree.
+        entry: PathBuf,
+        /// What the library found in its place.
+        #[source]
+        source: Box<dyn Error + Send + Sync>,
+    },
+    /// Another account owns the repository, and nothing in the protected configuration of git trusts it.
+    /// Its hooks and its configuration would run as the user.
+    #[error(
+        "the repository at {path} belongs to another account, and its hooks and configuration would run as this one"
+    )]
+    RepositoryNotOwned {
+        /// The working tree, as git's `safe.directory` names it.
+        path: PathBuf,
+    },
     /// A file the version control reads or writes is reached through a link.
     #[error("a file of the repository is not reached through a link")]
     Linked(#[source] LinkRefused),

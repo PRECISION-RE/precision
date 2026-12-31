@@ -7,7 +7,9 @@ use std::sync::Arc;
 
 use precision_version_control::VersionControlError;
 
+use super::redirection::refuse_unallowed_redirection;
 use super::repository_setup::RepositorySetup;
+use super::trusted_open::{self, Owner};
 use crate::constants::{ATTRIBUTES_FILE, IGNORE_FILE, PROJECT_DIRECTORY, REPOSITORY_ENTRY};
 
 /// Version control of a project tree over the git repository at its root.
@@ -24,9 +26,27 @@ impl GixVersionControl {
     /// # Errors
     ///
     /// [`VersionControlError::NotARepository`] when `root` holds no repository.
+    /// [`VersionControlError::RepositoryNotOwned`] when another account owns it and `safe.directory` does not name
+    /// it.
     /// [`VersionControlError::Linked`] when a file the version control reads or writes is a link.
     pub fn open(root: &Path) -> Result<Self, VersionControlError> {
-        let repository = Self::open_repository(root)?;
+        Self::open_owned(root, Owner::AsFound)
+    }
+
+    /// [`Self::open`] with the owner of the repository judged to be another account, which a test cannot be.
+    /// Everything after that judgement is what a repository of another account meets, `safe.directory` included.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`Self::open`].
+    #[cfg(feature = "fault-injection")]
+    pub fn open_as_foreign(root: &Path) -> Result<Self, VersionControlError> {
+        Self::open_owned(root, Owner::Another)
+    }
+
+    /// The connector over a repository that is trusted and whose managed files are no links.
+    fn open_owned(root: &Path, owner: Owner) -> Result<Self, VersionControlError> {
+        let repository = Self::open_repository(root, owner)?;
         Self::look_at_managed(root)?;
         Ok(Self::from_repository(repository, root))
     }
@@ -47,7 +67,12 @@ impl GixVersionControl {
     /// [`VersionControlError::NotARepository`] when the repository entry is absent.
     /// [`VersionControlError::Io`] when the repository entry cannot be inspected.
     /// [`VersionControlError::Git`] when the repository cannot be opened.
-    pub(crate) fn open_repository(root: &Path) -> Result<gix::Repository, VersionControlError> {
+    /// [`VersionControlError::RepositoryNotOwned`] when it is not trusted.
+    /// [`VersionControlError::RepositoryEntryBroken`] when the repository entry leads to no repository.
+    pub(crate) fn open_repository(
+        root: &Path,
+        owner: Owner,
+    ) -> Result<gix::Repository, VersionControlError> {
         let entry = root.join(REPOSITORY_ENTRY);
         match fs::symlink_metadata(&entry) {
             Ok(_) => {}
@@ -63,7 +88,15 @@ impl GixVersionControl {
                 });
             }
         }
-        gix::open(root).map_err(|error| VersionControlError::git("open the repository", error))
+        // Before anything follows the entry: asking what it leads to already does.
+        refuse_unallowed_redirection(root, owner)?;
+        if let Err(source) = gix::discover::is_git(&entry) {
+            return Err(VersionControlError::RepositoryEntryBroken {
+                entry,
+                source: Box::new(source),
+            });
+        }
+        trusted_open::open(root, owner)
     }
 
     /// Opens the repository at `root`, creating it when there is none, and installs `setup` in it.
@@ -76,12 +109,33 @@ impl GixVersionControl {
     /// [`VersionControlError`] when the repository cannot be created or the setup cannot be written.
     /// [`VersionControlError::Linked`] when a file of a project is a link, before anything is created.
     pub fn initialize(root: &Path, setup: &RepositorySetup) -> Result<Self, VersionControlError> {
+        Self::initialize_owned(root, setup, Owner::AsFound)
+    }
+
+    /// [`Self::initialize`] with the owner judged to be another account, as [`Self::open_as_foreign`] judges it.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`Self::initialize`].
+    #[cfg(feature = "fault-injection")]
+    pub fn initialize_as_foreign(
+        root: &Path,
+        setup: &RepositorySetup,
+    ) -> Result<Self, VersionControlError> {
+        Self::initialize_owned(root, setup, Owner::Another)
+    }
+
+    fn initialize_owned(
+        root: &Path,
+        setup: &RepositorySetup,
+        owner: Owner,
+    ) -> Result<Self, VersionControlError> {
         // A folder that came from somebody else can already hold what a project would write.
         let received = || -> Result<(), VersionControlError> {
             precision_no_follow::look_below(root, PROJECT_DIRECTORY)?;
             Self::look_at_managed(root)
         };
-        let repository = match Self::open_repository(root) {
+        let repository = match Self::open_repository(root, owner) {
             Ok(repository) => {
                 received()?;
                 repository
@@ -89,7 +143,9 @@ impl GixVersionControl {
             Err(VersionControlError::NotARepository { .. }) => {
                 received()?;
                 gix::init(root)
-                    .map_err(|error| VersionControlError::git("create the repository", error))?
+                    .map_err(|error| VersionControlError::git("create the repository", error))?;
+                // A directory of another account is refused as its repository would be.
+                Self::open_repository(root, owner)?
             }
             Err(error) => return Err(error),
         };
