@@ -12,9 +12,9 @@ use crate::tasks::{FollowedAnswer, TaskRuntime};
 
 /// The dispatcher the daemon serves: the built-in services first, then the services contributed at run time.
 ///
-/// The built-in services are registered through the generated and documented paths. A service an extension
-/// contributes at run time goes through [`ApiDispatcher::contribute`], and a path the built-in services answer is
-/// never taken from them: they are asked first.
+/// The built-in services are registered through the generated and documented paths.
+/// A service an extension contributes at run time goes through [`ApiDispatcher::contribute`].
+/// A path the built-in services answer is never taken from them: they are asked first.
 /// A unary request that states a task is followed by the runtime of the tasks, which can cancel it.
 pub struct ApiDispatcher {
     builtin: Router,

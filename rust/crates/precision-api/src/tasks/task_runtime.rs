@@ -52,8 +52,8 @@ struct Shared {
 
 /// The long operations the daemon runs as tasks.
 ///
-/// A task runs its work on a thread of its own and is followed by its identifier: a client reads its status, its
-/// result once it completed, or asks for its cancellation.
+/// A task runs its work on a thread of its own and is followed by its identifier.
+/// A client reads its status, reads its result once it completed, or asks for its cancellation.
 /// The status says what happened.
 /// A task stays working until its work stopped or ended, and ends cancelled only when the work changed nothing.
 /// A task can also stand for the requests of a caller under its identifier, followed and not run here.
@@ -79,8 +79,8 @@ impl TaskRuntime {
     ///
     /// # Errors
     ///
-    /// A `resource_exhausted` error when the runtime holds the most tasks it keeps, and an `internal` error when
-    /// the thread cannot start or the system gives no random bytes.
+    /// A `resource_exhausted` error when the runtime holds the most tasks it keeps.
+    /// An `internal` error when the thread cannot start or the system gives no random bytes.
     pub fn submit(
         &self,
         message: &str,

@@ -37,9 +37,9 @@ const ANSWERED_METHODS: &[&str] = &[
 
 /// The MCP server of the daemon.
 ///
-/// Every tool call goes through the handlers of the API over the transport, as `ProtoJSON` with the attribution
-/// in the headers, so the answer is the one the command line gets. A long operation runs as a task when the client
-/// declares the tasks extension.
+/// Every tool call goes through the handlers of the API over the transport, as `ProtoJSON`.
+/// The attribution is in the headers, so the answer is the one the command line gets.
+/// A long operation runs as a task when the client declares the tasks extension.
 /// The tasks live in the server.
 /// It has the daemon follow their calls, answers the task tools about them and cancels them as the session ends.
 #[derive(Debug, Clone)]
@@ -54,8 +54,8 @@ pub struct McpServer {
 
 #[bon::bon]
 impl McpServer {
-    /// A server that offers the tools of `catalog`, calls the handlers over `transport`, and attributes the calls
-    /// to `defaults` unless a request states otherwise.
+    /// A server that offers the tools of `catalog` and calls the handlers over `transport`.
+    /// It attributes the calls to `defaults` unless a request states otherwise.
     #[must_use]
     #[builder]
     pub fn new(

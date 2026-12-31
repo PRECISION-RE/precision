@@ -21,9 +21,9 @@ use crate::marking::MarkedAnswer;
 /// One tool call, whose budget of bytes holds on the text the client receives, once marked.
 ///
 /// The handlers bound what they answer; the marks a text needs add to it, and by a factor the text chooses.
-/// A page that passes its budget once marked is asked again with fewer items, and an item that passes it alone is
-/// refused by the handlers, which name it and give the token past it. Any other answer above its budget is
-/// refused whole.
+/// A page that passes its budget once marked is asked again with fewer items.
+/// An item that passes it alone is refused by the handlers, which name it and give the token past it.
+/// Any other answer above its budget is refused whole.
 /// A call of a task that was cancelled before it changed anything has no result.
 pub(super) struct BudgetedCall<'a> {
     pub(super) entry: &'a CatalogTool,
@@ -170,8 +170,8 @@ impl BudgetedCall<'_> {
         }
     }
 
-    /// The page past the first item, which alone passes `budget` once marked: the handlers are asked for it under
-    /// a budget it cannot meet, so they refuse it by name and give the token past it.
+    /// The page past the first item, which alone passes `budget` once marked.
+    /// The handlers, asked under a budget it cannot meet, refuse it by name and give the token past it.
     ///
     /// The figures of the refusal are those of this call: its budget, and the bytes the page of the item takes.
     async fn without_first_item(
