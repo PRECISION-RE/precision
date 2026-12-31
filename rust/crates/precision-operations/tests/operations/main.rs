@@ -36,4 +36,6 @@ mod cache;
 #[cfg(test)]
 mod dependency_admission;
 #[cfg(test)]
+mod undo_choice;
+#[cfg(test)]
 mod undo_ownership;
