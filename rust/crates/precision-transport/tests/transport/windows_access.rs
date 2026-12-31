@@ -350,6 +350,49 @@ fn icacls(path: &Path, arguments: &[&str]) {
     assert!(changed.status.success(), "{changed:?}");
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_record_opened_to_others_and_one_this_account_cannot_open_are_told_apart() {
+    let chosen = tempfile::tempdir().unwrap();
+    let directory = EndpointDirectory::chosen(chosen.path(), chosen.path()).unwrap();
+    let daemon = RunningDaemon::start_in(&directory);
+    let record = directory.path().join("endpoint.json");
+    let user = user_of_whoami();
+
+    add_foreign_grant(&record);
+    let opened = EndpointClient::connect(&directory).await.unwrap_err();
+    icacls(
+        &record,
+        &[
+            "/inheritance:r",
+            "/remove:g",
+            "*S-1-1-0",
+            "/remove:g",
+            &format!("*{user}"),
+            "/grant:r",
+            "*S-1-5-18:F",
+        ],
+    );
+    let closed = EndpointClient::connect(&directory).await.unwrap_err();
+    icacls(&record, &["/grant:r", &format!("*{user}:F")]);
+    daemon.stop().await;
+
+    assert!(
+        matches!(
+            opened,
+            precision_transport::TransportError::SecurityAccessMismatch { .. }
+        ),
+        "{opened:?}"
+    );
+    assert!(
+        matches!(
+            closed,
+            precision_transport::TransportError::LockHeldByAnotherAccount
+        ),
+        "{closed:?}"
+    );
+    assert_ne!(opened.to_string(), closed.to_string());
+}
+
 /// Such is the ordinary list of a data disk: its folders may be modified, and their owner cannot be set.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_chosen_folder_the_account_may_modify_and_not_control_serves() {

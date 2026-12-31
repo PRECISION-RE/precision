@@ -68,18 +68,32 @@ pub enum TransportError {
         #[source]
         source: io::Error,
     },
-    /// The file-system object belongs to an untrusted owner.
+    /// The file-system object belongs to another account.
     #[cfg(windows)]
-    #[error("an untrusted account owns {}", path.display())]
+    #[error("another account owns {}", path.display())]
     SecurityOwnerMismatch {
         /// The file-system object.
         path: PathBuf,
     },
-    /// The discretionary access list is not exclusive to the user.
+    /// A folder or a record Precision keeps no longer has the access list it is given.
     #[cfg(windows)]
-    #[error("the access list is not private to this account at {}", path.display())]
+    #[error("the access list of {} is not the one Precision sets, which admits this account alone", path.display())]
     SecurityAccessMismatch {
         /// The file-system object.
+        path: PathBuf,
+    },
+    /// The folder above the private location lets another identity change what Precision would keep below it.
+    #[cfg(windows)]
+    #[error("the access list of {} grants another identity a right to change it or what is made in it", path.display())]
+    ParentOpenToOthers {
+        /// The folder above the private location.
+        path: PathBuf,
+    },
+    /// The access list of the folder above the private location holds what cannot be judged.
+    #[cfg(windows)]
+    #[error("the access list of {} holds entries Precision cannot judge", path.display())]
+    ParentAccessUnjudged {
+        /// The folder above the private location.
         path: PathBuf,
     },
     /// The discretionary access list inherits rules from its parent.

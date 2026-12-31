@@ -84,11 +84,7 @@ pub(crate) fn guard_directory(
 
 /// Pins and checks the folder above the private root `root`.
 fn checked_creation_parent(root: &Path, account: &AccountId) -> Result<File, TransportError> {
-    let parent = root
-        .parent()
-        .ok_or_else(|| TransportError::SecurityOwnerMismatch {
-            path: root.to_path_buf(),
-        })?;
+    let parent = root.parent().ok_or(TransportError::NoPrivateLocation)?;
     let guard = open_directory(parent, AccessRights::FileGenericRead)?;
     verify_creation_parent(&guard, parent, account)?;
     Ok(guard)
@@ -298,29 +294,33 @@ fn verify_creation_parent(
         path: path.to_path_buf(),
         source,
     };
-    let refused = || TransportError::SecurityAccessMismatch {
+    let open = || TransportError::ParentOpenToOthers {
+        path: path.to_path_buf(),
+    };
+    let unjudged = || TransportError::ParentAccessUnjudged {
         path: path.to_path_buf(),
     };
     let text =
         ConvertSecurityDescriptorToStringSecurityDescriptor(&actual, SecurityInformation::Dacl)
             .map_err(read_error)?;
     let text = text.to_string_lossy();
+    // A list that is absent admits every identity.
     if !text.starts_with("D:") || text.contains("NO_ACCESS_CONTROL") {
-        return Err(refused());
+        return Err(open());
     }
     let entries: Vec<_> = text.split('(').skip(1).collect();
     if !entries
         .iter()
         .all(|entry| entry.starts_with("A;") || entry.starts_with("D;"))
     {
-        return Err(refused());
+        return Err(unjudged());
     }
     let Some(dacl) = GetSecurityDescriptorDacl(&actual).map_err(read_error)? else {
-        return Err(refused());
+        return Err(open());
     };
     let count = GetAclInformationSize(dacl).map_err(read_error)?.AceCount;
     if usize::try_from(count).ok() != Some(entries.len()) {
-        return Err(refused());
+        return Err(unjudged());
     }
     let trusted: Vec<LocalBox<windows_permissions::Sid>> = [
         account.as_str(),
@@ -345,7 +345,7 @@ fn verify_creation_parent(
             && !trusted.iter().any(|sid| ace.sid() == Some(&**sid))
             && ace.mask().intersects(mutation)
         {
-            return Err(refused());
+            return Err(open());
         }
     }
     Ok(())
@@ -415,5 +415,59 @@ mod tests {
             "{refused:?}"
         );
         restrict(&mut file, directory.path(), &account).unwrap();
+    }
+
+    #[test]
+    fn a_parent_is_refused_by_what_its_list_grants_and_an_object_by_what_it_is_not() {
+        let directory = tempfile::tempdir().unwrap();
+        let account = current_account().unwrap();
+        let mut file = claim_directory(directory.path(), &account).unwrap();
+        verify_creation_parent(&file, directory.path(), &account).unwrap();
+
+        // Everyone, with the right to change.
+        let opened: LocalBox<SecurityDescriptor> =
+            format!("D:P(A;OICI;FA;;;{account})(A;;FA;;;S-1-1-0)")
+                .parse()
+                .unwrap();
+        SetSecurityInfo(
+            &mut file,
+            SeObjectType::SE_FILE_OBJECT,
+            SecurityInformation::Dacl | SecurityInformation::ProtectedDacl,
+            None,
+            None,
+            opened.dacl(),
+            None,
+        )
+        .unwrap();
+        let parent = verify_creation_parent(&file, directory.path(), &account);
+        assert!(
+            matches!(parent, Err(TransportError::ParentOpenToOthers { .. })),
+            "{parent:?}"
+        );
+        let object = verify_record(&file, directory.path());
+        assert!(
+            matches!(object, Err(TransportError::SecurityAccessMismatch { .. })),
+            "{object:?}"
+        );
+        set_access_list(&mut file, directory.path(), &account).unwrap();
+    }
+
+    #[test]
+    fn an_object_of_another_account_is_told_apart_from_a_changed_one() {
+        let directory = tempfile::tempdir().unwrap();
+        let account = current_account().unwrap();
+        let file = claim_directory(directory.path(), &account).unwrap();
+        let other = AccountId::parse("S-1-5-21-1-2-3-4242").unwrap();
+
+        let refused = verify_owner(&file, directory.path(), &other, false).unwrap_err();
+
+        assert!(
+            matches!(refused, TransportError::SecurityOwnerMismatch { .. }),
+            "{refused:?}"
+        );
+        assert!(
+            refused.to_string().starts_with("another account owns "),
+            "{refused}"
+        );
     }
 }
