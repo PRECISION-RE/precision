@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::convert::Infallible;
 use std::ops::ControlFlow;
 use std::sync::Arc;
 
@@ -195,11 +196,37 @@ impl<S: Store> Journal<S> {
         base: Option<RevisionName>,
         attribution: TrackedAttribution,
     ) -> Result<ControlFlow<(), AppendOutcome>, JournalError> {
-        if crate::derived::projection_entry()?.is_break() {
-            return Ok(ControlFlow::Break(()));
+        match self.revert_chosen(base, attribution, || Ok::<_, Infallible>(target))? {
+            Ok(outcome) => Ok(outcome),
+            Err(never) => match never {},
         }
-        let started = self.clock.now();
+    }
+
+    /// Appends the inverse of the entry that `choose` names, chosen while no other change can be recorded.
+    ///
+    /// `choose` runs under the sequencer the revert holds, so what it reads of the journal still holds when the
+    /// revert is written.
+    /// It only reads: a change it asked of the journal would wait for itself.
+    /// Its refusal is the inner error, and nothing is written.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`Journal::revert`].
+    pub fn revert_chosen<E>(
+        &self,
+        base: Option<RevisionName>,
+        attribution: TrackedAttribution,
+        choose: impl FnOnce() -> Result<Sequence, E>,
+    ) -> Result<Result<ControlFlow<(), AppendOutcome>, E>, JournalError> {
+        if crate::derived::projection_entry()?.is_break() {
+            return Ok(Ok(ControlFlow::Break(())));
+        }
         let _turn = Self::lock(&self.sequencer);
+        let target = match choose() {
+            Ok(target) => target,
+            Err(refusal) => return Ok(Err(refusal)),
+        };
+        let started = self.clock.now();
         let mut wait = HeldFileWait::default();
         self.write_pending_in_turn(base.as_ref(), &mut wait)?;
         let writer = self.writer_for_mutation()?;
@@ -272,7 +299,7 @@ impl<S: Store> Journal<S> {
             .merge_reviews(merge_reviews)
             .maybe_manifest(manifest)
             .build();
-        self.commit_entry(writer, draft, started, &mut wait)
+        self.commit_entry(writer, draft, started, &mut wait).map(Ok)
     }
 
     /// Appends the entry for `draft` in `writer`, commits it, materializes it within `wait` and announces it.

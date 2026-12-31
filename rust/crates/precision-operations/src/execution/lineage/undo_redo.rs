@@ -41,8 +41,7 @@ impl<S: Store, V: VersionControl> Operations<S, V> {
             return Ok(ControlFlow::Break(()));
         }
         let reverter = Reverter::new(who, self.tracked(who))?;
-        let target = self.undo_target(&reverter, target)?;
-        self.revert_entry(target, who)
+        self.revert_chosen(who, || self.undo_target(&reverter, target))
     }
 
     /// Redoes a change that was undone, as a new entry attributed to `who`.
@@ -69,8 +68,7 @@ impl<S: Store, V: VersionControl> Operations<S, V> {
             return Ok(ControlFlow::Break(()));
         }
         let reverter = Reverter::new(who, self.tracked(who))?;
-        let undo = self.redo_target(&reverter, target)?;
-        self.revert_entry(undo, who)
+        self.revert_chosen(who, || self.redo_target(&reverter, target))
     }
 
     /// The entry that an undo of `named` reverts for `reverter`.
@@ -129,14 +127,20 @@ impl<S: Store, V: VersionControl> Operations<S, V> {
         }
     }
 
-    /// Appends the inverse of the entry `target` and reports the claim it concerns.
-    fn revert_entry(
+    /// Appends the inverse of the entry `choose` names and reports the claim it concerns.
+    /// `choose` judges the journal under the lock that makes the revert, and changes nothing.
+    fn revert_chosen(
         &self,
-        target: Sequence,
         who: &AttributionRecord,
+        choose: impl FnOnce() -> Result<Sequence, OperationError>,
     ) -> Result<ControlFlow<(), ChangeReceipt>, OperationError> {
-        let claim = self.claim_of(target)?;
-        let ControlFlow::Continue(outcome) = self.project.revert(target, self.tracked(who))? else {
+        let mut claim = None;
+        let reverted = self.project.revert_chosen(self.tracked(who), || {
+            let target = choose()?;
+            claim = self.claim_of(target)?;
+            Ok::<_, OperationError>(target)
+        })??;
+        let ControlFlow::Continue(outcome) = reverted else {
             return Ok(ControlFlow::Break(()));
         };
         self.change_receipt(claim, outcome)

@@ -31,6 +31,8 @@ mod pre_image;
 #[cfg(feature = "fault-injection")]
 mod recovery;
 #[cfg(test)]
+mod revert_choice;
+#[cfg(test)]
 mod reverting;
 #[cfg(test)]
 mod schema;

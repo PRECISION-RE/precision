@@ -7,6 +7,7 @@ use precision_journal::{
 };
 use precision_store::Store;
 use precision_version_control::VersionControl;
+use std::convert::Infallible;
 use std::ops::ControlFlow;
 
 use super::baseline_confirmations::BaselineConfirmations;
@@ -137,18 +138,37 @@ impl<S: Store, V: VersionControl> Project<S, V> {
         target: Sequence,
         attribution: TrackedAttribution,
     ) -> Result<ControlFlow<(), AppendOutcome>, ProjectError> {
+        match self.revert_chosen(attribution, || Ok::<_, Infallible>(target))? {
+            Ok(outcome) => Ok(outcome),
+            Err(never) => match never {},
+        }
+    }
+
+    /// Appends the inverse of the entry that `choose` names, chosen under the lock that makes the revert.
+    /// A nested source stop returns `ControlFlow::Break` before an entry is committed.
+    ///
+    /// `choose` reads the journal and changes nothing.
+    /// Its refusal is the inner error.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`Project::revert`].
+    pub fn revert_chosen<E>(
+        &self,
+        attribution: TrackedAttribution,
+        choose: impl FnOnce() -> Result<Sequence, E>,
+    ) -> Result<Result<ControlFlow<(), AppendOutcome>, E>, ProjectError> {
         if super::projection_entry::projection_entry()?.is_break() {
-            return Ok(ControlFlow::Break(()));
+            return Ok(Ok(ControlFlow::Break(())));
         }
         let _turn = Self::lock(&self.writing);
-        let ControlFlow::Continue(outcome) =
-            self.journal
-                .revert(target, self.current_base()?, attribution)?
-        else {
-            return Ok(ControlFlow::Break(()));
-        };
-        self.note_change(outcome);
-        Ok(ControlFlow::Continue(outcome))
+        let chosen = self
+            .journal
+            .revert_chosen(self.current_base()?, attribution, choose)?;
+        if let Ok(ControlFlow::Continue(outcome)) = &chosen {
+            self.note_change(*outcome);
+        }
+        Ok(chosen)
     }
 
     /// The effective value of every fact slot, from the claims of the project, the inputs it analyses and the
