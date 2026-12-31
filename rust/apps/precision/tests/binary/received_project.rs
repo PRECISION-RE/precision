@@ -337,6 +337,32 @@ fn a_linked_name_of_a_received_project_writes_no_step_of_its_own() {
     shown_safely(&refused);
 }
 
+/// Another account can lead a folder of its repository to a share, which reading its tip would open.
+#[cfg(feature = "fault-injection")]
+#[test]
+fn a_repository_above_of_another_account_whose_objects_are_a_link_is_not_read() {
+    const FOREIGN: &str = "--fault-injection-foreign-owner";
+    let desk = Desk::new();
+    let outer = desk.repository("outer");
+    outer.track_text("notes.txt", "notes\n");
+    outer.commit("notes");
+    let objects = outer.root().join(".git/objects");
+    let elsewhere = desk.path("elsewhere");
+    fs::rename(&objects, &elsewhere).unwrap();
+    link_to_folder(&objects, &elsewhere);
+    fs::create_dir(outer.root().join("mine")).unwrap();
+    let mine = desk.at(outer.root().join("mine"));
+    mine.git(&["init", "-q"]);
+    let own = mine.root().display().to_string().replace('\\', "/");
+    mine.git(&["config", "--global", "--add", "safe.directory", &own]);
+
+    let refused = mine.refused(&[FOREIGN, "init"]);
+    assert!(refused.contains("belongs to another account"), "{refused}");
+    assert!(refused.contains("outer"), "{refused}");
+    mine.follow(&refused);
+    mine.succeed(&[FOREIGN, "init"]);
+}
+
 #[cfg(feature = "fault-injection")]
 #[test]
 fn a_repository_above_of_another_account_that_safe_directory_allows_is_judged() {

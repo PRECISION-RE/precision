@@ -60,6 +60,12 @@ pub const WORKTREE_CONFIGURATION_FILE: &str = "config.worktree";
 /// Sections of a git configuration that read another file.
 pub const INCLUDE_SECTIONS: [&str; 2] = ["include", "includeif"];
 
+/// Folders of a git directory that an opening reads, each after the one that holds it.
+pub const REPOSITORY_FOLDERS: [&str; 3] = ["objects", "objects/info", "refs"];
+
+/// Files of a git directory that an opening reads.
+pub const REPOSITORY_FILES: [&str; 3] = ["HEAD", CONFIGURATION_FILE, "packed-refs"];
+
 /// File of a git directory that names the directory it shares its objects and references with.
 pub const COMMON_DIRECTORY_FILE: &str = "commondir";
 
