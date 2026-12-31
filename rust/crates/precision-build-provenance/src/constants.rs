@@ -8,6 +8,8 @@ pub const BUILD_INSTANCE_INPUT: &str = "PRECISION_PACKAGE_BUILD_INSTANCE";
 pub const COMPILED_BUILD_IDENTITY: &str = "PRECISION_COMPILED_BUILD_IDENTITY";
 /// Side-effect-free application diagnostic selecting the executed identity owner.
 pub const BUILD_IDENTITY_COMMAND: &str = "build-identity";
+/// Namespace of the digest of its own executable, which identifies a build without a complete marker.
+pub const EXECUTABLE_ARTIFACT_NAMESPACE: &str = "precision.executable.sha256.v1";
 /// Native Windows host supported by the production package verifier.
 pub const WINDOWS_TARGET: &str = "x86_64-pc-windows-msvc";
 /// Native Linux host supported by the production package verifier.

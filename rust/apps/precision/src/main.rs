@@ -17,5 +17,7 @@ mod startup_line;
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
+    // First: a file put at the path of the executable later is never taken for the running one.
+    provenance::open_running_executable();
     application::Application::run()
 }

@@ -17,6 +17,8 @@ mod discard_report;
 #[cfg(test)]
 mod errors;
 #[cfg(test)]
+mod executable_identity;
+#[cfg(test)]
 #[cfg(feature = "mcp")]
 mod generated_windows;
 #[cfg(test)]
