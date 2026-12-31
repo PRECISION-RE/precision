@@ -1,6 +1,6 @@
 //! The byte budget a client gives holds on the text it receives, marks and escapes included.
 
-use precision_fixtures::referenced_wide_strings_image;
+use precision_fixtures::{SMALL_IMAGE_TEXT_ADDRESS, referenced_wide_strings_image};
 use rmcp::model::CallToolResult;
 use serde_json::{Value, json};
 
@@ -196,4 +196,56 @@ async fn an_answer_without_pages_above_its_budget_once_marked_is_refused_with_it
             .contains("api-response-size"),
         "{refusal}"
     );
+}
+
+/// The budget an agent gives a listing whose context it protects.
+const LISTING_BUDGET: usize = 30_000;
+
+/// A function listing holds a second list, the functions holding the address, on every page.
+#[tokio::test]
+async fn a_function_listing_goes_on_past_a_line_its_marked_text_makes_too_long() {
+    let harness = Harness::attested().await;
+    let texts = [format!("some words{}", HIDDEN.repeat(4_000))];
+    let input = analysed(&harness, &texts).await;
+    let address = json!({
+        "stage": "IMAGE_STAGE_RUNTIME_IMAGE",
+        "address": SMALL_IMAGE_TEXT_ADDRESS.to_string(),
+    });
+    let ask = |budget: usize, token: &str| {
+        json!({
+            "input": input,
+            "address": address,
+            "maxPageBytes": budget.to_string(),
+            "pageToken": token,
+        })
+    };
+    let mut lines = Vec::new();
+    let mut refusals = Vec::new();
+    let mut token = String::new();
+
+    loop {
+        let result = harness
+            .call("disassemble-function", ask(LISTING_BUDGET, &token))
+            .await;
+        let page = answer(&result);
+        assert!(text_of(&result).len() <= LISTING_BUDGET);
+        assert_eq!(listed(&page, "containingFunctions").len(), 1, "{page}");
+        lines.extend(listed(&page, "lines").iter().cloned());
+        if !listed(&page, "refusals").is_empty() {
+            refusals.extend(listed(&page, "refusals").iter().cloned());
+        }
+        match page.get("nextPageToken").and_then(Value::as_str) {
+            Some(next) => token = next.to_owned(),
+            None => break,
+        }
+        assert!(lines.len() + refusals.len() < 3, "{page}");
+    }
+
+    // The push of the text is refused by name; the pop and the return follow it.
+    assert_eq!(refusals.len(), 1, "{refusals:?}");
+    assert_eq!(
+        refusals[0]["itemId"],
+        json!(SMALL_IMAGE_TEXT_ADDRESS.to_string())
+    );
+    assert_eq!(lines.len(), 2, "{lines:?}");
 }

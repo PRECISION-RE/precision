@@ -41,6 +41,7 @@ pub use mapping::{
     AnalysisMapping, AnnotationMapping, ClaimInputMapping, ClaimMapping, ConflictInputMapping,
     ConflictResolutionInputMapping, ElementMapping, PolicyInputMapping, PolicyMapping,
     ProjectMapping, ResolvedFactMapping, SourceControlMapping, StoreLifecycleMapping, TaskMapping,
+    page_item_members, page_items_member,
 };
 pub use request_target::RequestTarget;
 pub use response::{BodylessRefusalService, RequestServiceError};

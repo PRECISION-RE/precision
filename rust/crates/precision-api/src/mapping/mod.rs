@@ -51,6 +51,7 @@ pub use input::{ClaimInputMapping, PolicyInputMapping};
 pub(crate) use linear_page_binding::LinearPageBinding;
 pub(crate) use pagination::resource_failure;
 pub(crate) use pagination::{PageFitter, PageSize, PageToken, ProjectedPage, admitted_identity};
+pub use pagination::{page_item_members, page_items_member};
 pub use policy_mapping::PolicyMapping;
 pub use project_mapping::ProjectMapping;
 pub(crate) use query_mapping::QueryMapping;

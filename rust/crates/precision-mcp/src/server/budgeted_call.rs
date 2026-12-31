@@ -1,6 +1,6 @@
 use std::borrow::Cow;
 
-use precision_api::{CallFailure, RawCall};
+use precision_api::{CallFailure, RawCall, page_items_member};
 use precision_attribution::AttributionRecord;
 use precision_resource_bounds::{ResourceBound, ResourceBounds};
 use precision_transport::LocalTransport;
@@ -55,25 +55,27 @@ impl BudgetedCall<'_> {
             return CallOutcome::marked(marked);
         }
         // Only a read may be repeated to fit a smaller page. The first call already succeeded.
-        if self.entry.operation().paged()
-            && self.entry.operation().is_read_only()
+        if self.entry.operation().is_read_only()
+            && let Some(member) = page_items_member(self.entry.operation().response())
             && let Ok(Value::Object(arguments)) = serde_json::from_str::<Value>(body)
         {
-            return self.fewer_items(&arguments, &answer, budget).await;
+            return self.fewer_items(&arguments, &answer, member, budget).await;
         }
         Self::over_budget(marked.text().len(), budget)
     }
 
-    /// The largest page of the listing of `arguments` that fits `budget`, `answer` being the page as asked.
+    /// The largest page of the listing of `arguments` that fits `budget`.
+    /// `answer` is the page as asked and `member` the list of its items.
     async fn fewer_items(
         &self,
         arguments: &Map<String, Value>,
         answer: &str,
+        member: &str,
         budget: u64,
     ) -> CallToolResult {
         let marks = self.entry.marks();
         let mut found = None;
-        let (mut low, mut high) = (1, items(answer).saturating_sub(1));
+        let (mut low, mut high) = (1, Outcomes::of(answer, member).all().saturating_sub(1));
         while low <= high {
             let size = low + (high - low) / 2;
             let page = match self.send(&page_of(arguments, size, None)).await {
@@ -90,7 +92,7 @@ impl BudgetedCall<'_> {
         }
         match found {
             Some(marked) => CallOutcome::marked(marked),
-            None => self.without_first_item(arguments, budget).await,
+            None => self.without_first_item(arguments, member, budget).await,
         }
     }
 
@@ -99,6 +101,7 @@ impl BudgetedCall<'_> {
     async fn without_first_item(
         &self,
         arguments: &Map<String, Value>,
+        member: &str,
         budget: u64,
     ) -> CallToolResult {
         let marks = self.entry.marks();
@@ -118,7 +121,7 @@ impl BudgetedCall<'_> {
                 Err(failure) => return CallOutcome::of(Err(failure), marks),
             };
             let refused = marks.mark(&page);
-            if items_kept(&page) == 0 && fits(&refused, budget) {
+            if Outcomes::of(&page, member).listed == 0 && fits(&refused, budget) {
                 return CallOutcome::marked(refused);
             }
             if cap == 0 {
@@ -194,36 +197,78 @@ fn set(arguments: &mut Map<String, Value>, spellings: [&str; 2], value: Value) {
     arguments.insert(json_name.to_owned(), value);
 }
 
-/// The items a page holds, the refused ones apart.
-fn items_kept(page: &str) -> usize {
-    listed(page, false)
+/// What a page of a listing holds for the items it was asked for.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct Outcomes {
+    /// The items the page lists.
+    listed: usize,
+    /// The items the page refuses by name.
+    refused: usize,
 }
 
-/// The items a page stands for, the refused ones included.
-fn items(page: &str) -> usize {
-    listed(page, true)
-}
-
-/// The length of the longest list of a page that is not its refusals, plus the refusals when `refused`.
-fn listed(page: &str, refused: bool) -> usize {
-    let Ok(Value::Object(members)) = serde_json::from_str::<Value>(page) else {
-        return 0;
-    };
-    let mut kept = 0;
-    let mut refusals = 0;
-    for (name, member) in &members {
-        let Some(list) = member.as_array() else {
-            continue;
+impl Outcomes {
+    /// The outcomes of `page`, whose items are in its list `member`.
+    fn of(page: &str, member: &str) -> Self {
+        let Ok(Value::Object(members)) = serde_json::from_str::<Value>(page) else {
+            return Self::default();
         };
-        if name == REFUSALS_MEMBER {
-            refusals = list.len();
-        } else {
-            kept = kept.max(list.len());
+        let length = |name: &str| {
+            members
+                .get(name)
+                .and_then(Value::as_array)
+                .map_or(0, Vec::len)
+        };
+        Self {
+            listed: length(member),
+            refused: length(REFUSALS_MEMBER),
         }
     }
-    if refused {
-        kept.saturating_add(refusals)
-    } else {
-        kept
+
+    /// The items the page stands for, the refused ones included.
+    const fn all(self) -> usize {
+        self.listed.saturating_add(self.refused)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use precision_api::page_item_members;
+    use precision_contract_projection::{DescriptorModel, SchemaProjector};
+    use serde_json::{Map, Value, json};
+
+    use super::Outcomes;
+
+    #[test]
+    fn the_items_of_each_paged_response_are_counted_in_their_own_list() {
+        let model = DescriptorModel::from_bytes(precision_contract::DESCRIPTOR_SET).unwrap();
+        let projector = SchemaProjector::new(&model);
+        assert_eq!(page_item_members().len(), 12);
+        for &(response, member) in page_item_members() {
+            let schema = projector.message_schema(response).unwrap();
+            // Every other list of the response is longer than its items and its refusals together.
+            let mut page: Map<String, Value> = schema["properties"]
+                .as_object()
+                .unwrap()
+                .iter()
+                .filter(|(_, property)| property["type"] == json!("array"))
+                .map(|(name, _)| (name.clone(), json!([1, 2, 3, 4, 5, 6, 7])))
+                .collect();
+            assert!(page.contains_key(member), "{response}: {member}");
+            assert!(page.contains_key("refusals"), "{response}");
+            page.insert(member.to_owned(), json!([1, 2, 3]));
+            page.insert("refusals".to_owned(), json!([1, 2]));
+
+            let counted = Outcomes::of(&Value::Object(page).to_string(), member);
+
+            assert_eq!(
+                counted,
+                Outcomes {
+                    listed: 3,
+                    refused: 2
+                },
+                "{response}"
+            );
+            assert_eq!(counted.all(), 5, "{response}");
+        }
     }
 }
