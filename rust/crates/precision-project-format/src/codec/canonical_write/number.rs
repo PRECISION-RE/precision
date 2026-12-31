@@ -5,7 +5,7 @@ use precision_decimal_integer::{MAX_SAFE_JSON_INTEGER, MIN_SAFE_JSON_INTEGER, wi
 use super::canonical_sink::CanonicalSink;
 use super::error::Refusal;
 use super::standing::Standing;
-use super::writer::Writer;
+use super::writer::{GenericIntegers, Writer};
 use crate::codec::RecordError;
 
 impl<S: CanonicalSink> Writer<'_, S> {
@@ -53,6 +53,40 @@ impl<S: CanonicalSink> Writer<'_, S> {
                 "the text of a number is not a number",
             )))
         })?;
+        if self.generic_integers == GenericIntegers::Refused {
+            refuse_unsafe_spelling(text)?;
+        }
         self.float(value, Standing::Alone)
+    }
+}
+
+/// Refuses the text of an integer beyond the safe range, which a canonical number would round.
+fn refuse_unsafe_spelling(text: &str) -> Result<(), Refusal> {
+    if text.contains(['.', 'e', 'E']) {
+        return Ok(());
+    }
+    let (negative, digits) = match text.strip_prefix('-') {
+        Some(digits) => (true, digits),
+        None => (false, text),
+    };
+    let limit = if negative {
+        MIN_SAFE_JSON_INTEGER.unsigned_abs()
+    } else {
+        MAX_SAFE_JSON_INTEGER.unsigned_abs()
+    };
+    match digits.parse::<u128>() {
+        Ok(magnitude) if magnitude <= limit => Ok(()),
+        Ok(magnitude) => Err(RecordError::UnsafeInteger {
+            negative,
+            magnitude: magnitude.into(),
+        }
+        .into()),
+        Err(_) => Err(
+            RecordError::Encode(serde_json::Error::io(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "an integer is beyond the safe JSON number range",
+            )))
+            .into(),
+        ),
     }
 }

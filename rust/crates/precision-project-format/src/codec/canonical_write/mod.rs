@@ -21,7 +21,7 @@ mod verification;
 mod writer;
 
 pub(in crate::codec) use verification::Verification;
-pub(in crate::codec) use writer::write_canonical;
+pub(in crate::codec) use writer::{check_identity, write_canonical};
 
 #[cfg(test)]
 mod tests;

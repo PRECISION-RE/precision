@@ -58,7 +58,7 @@ impl<S: CanonicalSink> Writer<'_, S> {
                     position,
                     standing: Standing::Alone,
                 };
-                Writer::new(&mut Discard).members_of(
+                self.nested(&mut Discard).members_of(
                     value,
                     Pass::Struct {
                         variant,

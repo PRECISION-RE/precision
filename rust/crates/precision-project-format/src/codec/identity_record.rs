@@ -24,7 +24,7 @@ pub fn encode_identity<T: Serialize + ?Sized>(identity: &T) -> Result<Vec<u8>, R
     super::identity_content::normalize_content(&mut captured)?;
     super::safe_integer::refuse_unsafe_integers(&mut captured)?;
     super::first_members::retain_first_members(&mut captured)?;
-    drop(super::encode_record(&captured)?);
+    super::canonical_write::check_identity(&captured)?;
     let value = serde_json::to_value(&captured).map_err(RecordError::Encode)?;
     serde_json::to_vec(&IdentityValue(&value)).map_err(RecordError::Encode)
 }

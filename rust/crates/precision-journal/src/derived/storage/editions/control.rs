@@ -1762,13 +1762,18 @@ mod tests {
             Err(StoredRootError::NotCanonical)
         ));
 
-        for invalid in [json!("invalid"), json!(9_007_199_254_740_993_u64)] {
-            namespaces.push(invalid);
-            let bytes = encode(&namespaces);
+        namespaces.push(json!("invalid"));
+        let text = String::from_utf8(encode(&namespaces)).unwrap();
+        namespaces.pop();
+        // A member that is no string, then one that is a number beyond the safe range, which no value can encode.
+        for bytes in [
+            text.clone().into_bytes(),
+            text.replace(r#""invalid""#, "9007199254740992")
+                .into_bytes(),
+        ] {
             let actual = detached(&bytes).unwrap_err();
             let expected = ordinary(&bytes).unwrap_err();
             assert_eq!(format!("{actual:?}"), format!("{expected:?}"));
-            namespaces.pop();
         }
         assert_eq!(memory.retained_bytes(), 32);
         drop(sibling);

@@ -75,12 +75,12 @@ impl<'writer, 'sink, 'pass, S: CanonicalSink> MapValues<'writer, 'sink, 'pass, S
             }
             MapOrder::Apart { dropped, values } => {
                 if dropped.get(current) == Some(&true) {
-                    return Writer::new(&mut Discard).value(value, Standing::Alone);
+                    return writer.nested(&mut Discard).value(value, Standing::Alone);
                 }
                 let Some(written) = values.get_mut(current) else {
                     return Err(RecordError::ChangedWhileWritten.into());
                 };
-                Writer::new(written).value(value, Standing::Within)
+                writer.nested(written).value(value, Standing::Within)
             }
         }
     }

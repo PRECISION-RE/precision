@@ -9,6 +9,7 @@ use serde::ser::{
 use serde::{Serialize, Serializer};
 
 use super::{Verification, write_canonical};
+use crate::codec::content_walk::visit_values;
 use crate::codec::first_members::retain_first_members;
 use crate::codec::safe_integer::refuse_unsafe_integers;
 use crate::codec::{RecordError, encode_record};
@@ -20,8 +21,33 @@ fn from_a_tree<T: Serialize + ?Sized>(record: &T) -> Result<Vec<u8>, RecordError
         .serialize(record)
         .map_err(RecordError::Capture)?;
     refuse_unsafe_integers(&mut captured)?;
+    refuse_unsafe_generic_integers(&mut captured)?;
     retain_first_members(&mut captured)?;
     serde_json_canonicalizer::to_vec(&captured).map_err(RecordError::Encode)
+}
+
+/// The integers a generic value carries as text, refused beyond the safe range as the typed ones are.
+fn refuse_unsafe_generic_integers(
+    captured: &mut serde_content::Value<'_>,
+) -> Result<(), RecordError> {
+    visit_values(captured, &mut |value| {
+        let serde_content::Value::Struct(object) = value else {
+            return Ok(());
+        };
+        let serde_content::Data::Struct { fields } = &object.data else {
+            return Ok(());
+        };
+        if let [(name, serde_content::Value::String(text))] = fields.as_slice()
+            && name == "$serde_json::private::Number"
+            && !text.contains(['.', 'e', 'E'])
+            && text
+                .parse::<i128>()
+                .map_or(true, |integer| integer.unsigned_abs() > (1 << 53) - 1)
+        {
+            return Err(RecordError::NotCanonical);
+        }
+        Ok(())
+    })
 }
 
 /// Member names whose order by bytes, by characters and by UTF-16 code units differ.
@@ -480,4 +506,28 @@ fn the_private_number_shape_cannot_hide_an_extra_field_or_replace_the_value() {
     }
     let valid = serde_json::from_str::<serde_json::Number>("12.5").unwrap();
     assert_eq!(encode_record(&valid).unwrap(), b"12.5");
+}
+
+#[test]
+fn an_unsafe_integer_inside_a_generic_value_is_refused_and_not_rounded() {
+    for text in [
+        "9007199254740993",
+        "-9007199254740993",
+        "18446744073709551615",
+        "123456789012345678901234567890",
+        "1234567890123456789012345678901234567890123",
+    ] {
+        let value: serde_json::Value =
+            serde_json::from_str(&format!(r#"{{"a":[{text}]}}"#)).unwrap();
+
+        let written = encode_record(&value);
+
+        assert!(written.is_err(), "{text}: {written:?}");
+    }
+    let safe: serde_json::Value =
+        serde_json::from_str(r"[9007199254740991,-9007199254740991,1e30,-0]").unwrap();
+    assert_eq!(
+        encode_record(&safe).unwrap(),
+        br"[9007199254740991,-9007199254740991,1e+30,0]"
+    );
 }

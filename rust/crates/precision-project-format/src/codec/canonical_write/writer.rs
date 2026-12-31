@@ -3,6 +3,7 @@ use std::fmt::{self, Display};
 use serde::Serialize;
 
 use super::canonical_sink::CanonicalSink;
+use super::discard::Discard;
 use super::error::Refusal;
 use super::pass::Pass;
 use super::shape::Shape;
@@ -30,12 +31,39 @@ where
         .map_err(Refusal::into_record_error)
 }
 
+/// The refusals of [`write_canonical`] that concern an identity, which writes the integers of a generic value
+/// with their own digits.
+///
+/// # Errors
+///
+/// The refusals of [`write_canonical`] but that of such an integer.
+pub(in crate::codec) fn check_identity<T: Serialize + ?Sized>(
+    identity: &T,
+) -> Result<(), RecordError> {
+    let mut discard = Discard;
+    let mut writer = Writer::new(&mut discard);
+    writer.generic_integers = GenericIntegers::Exact;
+    writer
+        .value(identity, Standing::Alone)
+        .map_err(Refusal::into_record_error)
+}
+
+/// What a writer does with an integer of a generic value that is beyond the safe JSON number range.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum GenericIntegers {
+    /// It is refused: a canonical number cannot hold it.
+    Refused,
+    /// It passes: what the writer writes is discarded, and the integer is written elsewhere with its digits.
+    Exact,
+}
+
 /// Writer of the values of one record.
 #[derive(Debug)]
 pub(super) struct Writer<'sink, S> {
     sink: &'sink mut S,
     /// Emptied lists of field names, so that the objects of a record allocate none of their own.
     spare: Vec<Vec<&'static str>>,
+    pub(super) generic_integers: GenericIntegers,
 }
 
 impl<'sink, S: CanonicalSink> Writer<'sink, S> {
@@ -43,6 +71,19 @@ impl<'sink, S: CanonicalSink> Writer<'sink, S> {
         Self {
             sink,
             spare: Vec::new(),
+            generic_integers: GenericIntegers::Refused,
+        }
+    }
+
+    /// A writer of a value of this record into another sink.
+    pub(super) const fn nested<'other, T: CanonicalSink>(
+        &self,
+        sink: &'other mut T,
+    ) -> Writer<'other, T> {
+        Writer {
+            sink,
+            spare: Vec::new(),
+            generic_integers: self.generic_integers,
         }
     }
 
