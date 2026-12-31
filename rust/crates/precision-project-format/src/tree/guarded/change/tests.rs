@@ -440,6 +440,59 @@ fn a_change_stopped_with_its_name_vacant_is_taken_back_at_the_next_opening() {
     assert_eq!(names_in(directory.path()), ["1000.jsonl"]);
 }
 
+#[cfg(windows)]
+#[test]
+fn a_restoration_that_is_refused_names_where_the_other_version_is() {
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::rc::Rc;
+
+    use crate::constants::FILE_SHARE_READ;
+
+    let (directory, path) = directory_with(Some(BEFORE));
+    let holder = Rc::new(std::cell::RefCell::new(None));
+    let taken = Rc::clone(&holder);
+    // The new file takes the name, then a program takes hold of it without sharing its deletion.
+    let publish_then_hold = move |target: &Path, staged: &Path, spare: &Path| {
+        fs::rename(target, spare)?;
+        fs::rename(staged, target)?;
+        let held = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ)
+            .open(target)?;
+        *taken.borrow_mut() = Some(held);
+        Ok(true)
+    };
+
+    let error = change_with(
+        &path,
+        Some(AFTER),
+        &ResourceBounds::default(),
+        &mut HeldFileWait::default(),
+        Prior::Admit(&|found| found == Some(BEFORE)),
+        Steps {
+            between: &|| rename_over(&path),
+            exchange: &publish_then_hold,
+            vacated: &|| {},
+            stage: &stage_over,
+        },
+    )
+    .unwrap_err();
+
+    let message = std::iter::successors(Some(&error as &dyn std::error::Error), |&cause| {
+        cause.source()
+    })
+    .map(ToString::to_string)
+    .collect::<Vec<_>>()
+    .join(": ");
+    assert!(
+        message.contains("1000.jsonl.precision-exchanged"),
+        "{message}"
+    );
+    drop(holder.borrow_mut().take());
+    assert_eq!(reopen(directory.path(), &path), None);
+    assert_eq!(fs::read(&path).unwrap(), OUTSIDE);
+}
+
 #[test]
 fn a_file_another_program_creates_while_the_name_is_vacant_is_kept() {
     let (directory, path) = directory_with(Some(BEFORE));
@@ -580,6 +633,48 @@ fn a_proposal_that_stays_held_is_named_as_the_held_file() {
     drop(held.borrow_mut().take());
     assert_eq!(reopen(directory.path(), &path), None);
     assert_eq!(names_in(directory.path()), ["1000.jsonl"]);
+}
+
+#[cfg(windows)]
+#[test]
+fn a_restoration_whose_read_is_refused_names_where_the_other_version_is() {
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::rc::Rc;
+
+    let (directory, path) = directory_with(Some(BEFORE));
+    let holder = Rc::new(std::cell::RefCell::new(None));
+    let taken = Rc::clone(&holder);
+    // The new file takes the name, then a program takes hold of it and shares nothing.
+    let publish_then_hold = move |target: &Path, staged: &Path, spare: &Path| {
+        fs::rename(target, spare)?;
+        fs::rename(staged, target)?;
+        let held = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(target)?;
+        *taken.borrow_mut() = Some(held);
+        Ok(true)
+    };
+
+    let error = change_with_steps(
+        &path,
+        Steps {
+            between: &|| rename_over(&path),
+            exchange: &publish_then_hold,
+            vacated: &|| {},
+            stage: &stage_over,
+        },
+    )
+    .unwrap_err();
+
+    let message = chain(&error);
+    assert!(
+        message.contains("1000.jsonl.precision-exchanged"),
+        "{message}"
+    );
+    drop(holder.borrow_mut().take());
+    assert_eq!(reopen(directory.path(), &path), None);
+    assert_eq!(fs::read(&path).unwrap(), OUTSIDE);
 }
 
 #[cfg(windows)]

@@ -21,7 +21,7 @@ use crate::constants::{
     ASIDE_BACK_SUFFIX, ASIDE_SUFFIX, EXCHANGED_SUFFIX, KEPT_SUFFIX, PROPOSAL_SUFFIX,
 };
 use crate::tree::bounded_read::read_opened;
-use crate::tree::error::{FileChangeError, ReadError};
+use crate::tree::error::{FileChangeError, ReadError, RestorationRefused};
 use crate::tree::held_file::wait_out_holders;
 use crate::tree::held_file_wait::HeldFileWait;
 
@@ -401,7 +401,17 @@ fn restore_or_keep(
     bounds: &ResourceBounds,
     wait: &mut HeldFileWait,
 ) -> Result<FileChange, FileChangeError> {
-    match put_back(target, aside, judge, bounds, wait)? {
+    // A restoration that fails leaves the version under its spare name: the failure says which.
+    let restored = put_back(target, aside, judge, bounds, wait).map_err(|failure| {
+        let source = match failure {
+            FileChangeError::Change(source) | FileChangeError::Read(ReadError::Io(source)) => {
+                source
+            }
+            FileChangeError::Read(refused) => io::Error::other(refused),
+        };
+        FileChangeError::Change(RestorationRefused::wrap(aside, source))
+    })?;
+    match restored {
         Some(kept) => Ok(FileChange::SetAside { kept }),
         None => Ok(FileChange::Refused(Some(actual))),
     }

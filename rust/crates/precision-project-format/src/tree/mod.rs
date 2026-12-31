@@ -11,7 +11,9 @@ mod tree_reader;
 
 pub use bounded_read::read_bounded;
 pub use durable_file::{remove_file, remove_leftovers, replace_file};
-pub use error::{FileChangeError, FileChangeRefusal, ReadError, RejectionReason, TreeError};
+pub use error::{
+    FileChangeError, FileChangeRefusal, ReadError, RejectionReason, RestorationRefused, TreeError,
+};
 pub use guarded::{
     FileChange, change_file_over, change_file_preserving, check_replaceable, read_held_file,
     read_recovered_file, settle_set_aside,
