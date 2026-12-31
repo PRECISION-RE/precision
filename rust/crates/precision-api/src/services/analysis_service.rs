@@ -261,7 +261,8 @@ where
     S: Store + Send + Sync + 'static,
     V: VersionControl + 'static,
 {
-    /// Runs or reuses the analysis and answers with its sizes and the citation of the stored report.
+    /// Runs or reuses the analysis and answers with its sizes.
+    /// The citation of the stored report is added when its lookup answers.
     fn summary(
         operations: &Operations<S, V>,
         parameters: ReportParameters<'_>,
@@ -283,17 +284,20 @@ where
             operations.primary_decoder_name(),
             NativePublicationMapping::cache(result.cache()),
         );
-        let ControlFlow::Continue(lookup) = operations
-            .stored_report_of(parameters, result)
-            .map_err(ErrorCodes::of)?
-        else {
-            return Ok(ControlFlow::Break(()));
-        };
-        let citation = match lookup {
-            ReportLookup::Found(view) => {
+        let citation = match operations.stored_report_of(parameters, result) {
+            Ok(ControlFlow::Continue(ReportLookup::Found(view))) => {
                 Some(QueryMapping::citation(&view.report().stored().identity))
             }
-            ReportLookup::Missing | ReportLookup::Unattested(_) => None,
+            Ok(ControlFlow::Continue(ReportLookup::Missing | ReportLookup::Unattested(_))) => None,
+            Ok(ControlFlow::Break(())) => return Ok(ControlFlow::Break(())),
+            // The citation is optional and the analysis has ended: it is answered without one.
+            Err(error) => {
+                tracing::warn!(
+                    error = &error as &(dyn std::error::Error + 'static),
+                    "the stored report of a summary cannot be cited"
+                );
+                None
+            }
         };
         if let Some(summary) = response.summary.as_option_mut() {
             summary.stored_report = citation.into();

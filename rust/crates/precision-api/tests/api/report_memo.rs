@@ -3,13 +3,17 @@
 use std::sync::Arc;
 
 use precision_binary_model::InputIdentity;
+use precision_contract::precision::analysis::v1::{
+    AnalyzeStaticRequest, AnalyzeStaticResponse, AnalyzeStaticView,
+};
 use precision_contract::precision::annotation::v1::ReturnBehavior;
+use precision_operations::constants::IN_FLIGHT_FILE_NAME;
 use precision_operations::{OperationsConfig, QueryView, ReportLookup, ReportParameters};
 use precision_resource_bounds::{ResourceBound, ResourceBounds};
 
-use crate::support::attested_native_parts;
 use crate::support::queries::{Analysed, file, no_return};
 use crate::support::query_images::{CALLEE, reference_image};
+use crate::support::{Harness, attested_native_parts};
 
 fn view(analysed: &Analysed, minimum_string_characters: u32) -> Option<QueryView> {
     let input: InputIdentity = analysed.input.parse().unwrap();
@@ -215,4 +219,50 @@ async fn a_damaged_report_names_only_its_publication_and_bytes_and_can_be_rebuil
         original.report().stored().identity.content()
     );
     assert_eq!(journal.last_sequence().unwrap(), before);
+}
+
+/// The citation is optional: a lookup that is refused does not take the finished analysis with it.
+#[tokio::test]
+async fn a_summary_whose_citation_cannot_be_looked_up_answers_the_analysis() {
+    use crate::support::human;
+
+    async fn summarise(harness: &Harness, input: &str) -> AnalyzeStaticResponse {
+        harness
+            .analysis(&human("cli", "alice"))
+            .analyze_static(AnalyzeStaticRequest {
+                input: input.to_owned(),
+                view: AnalyzeStaticView::ANALYZE_STATIC_VIEW_SUMMARY.into(),
+                ..Default::default()
+            })
+            .await
+            .unwrap()
+            .into_owned()
+    }
+
+    let Analysed { harness, input } = Analysed::new(&reference_image()).await;
+    let whole = summarise(&harness, &input).await;
+    let whole = whole.summary.as_option().unwrap();
+    assert!(whole.stored_report.as_option().is_some());
+
+    // A process that died while it read a stored report leaves that pass disabled at the next start.
+    let directory = harness.into_directory();
+    std::fs::write(
+        directory
+            .root()
+            .join(".precision")
+            .join(IN_FLIGHT_FILE_NAME),
+        r#"[{"origin":"built-in","name":"stored-report-read"}]"#,
+    )
+    .unwrap();
+    let harness = Harness::open_directory(
+        directory,
+        OperationsConfig::builder().build(),
+        attested_native_parts(),
+    );
+
+    let answered = summarise(&harness, &input).await;
+    let answered = answered.summary.as_option().unwrap();
+
+    assert!(answered.stored_report.as_option().is_none());
+    assert_eq!(answered.function_count, whole.function_count);
 }
