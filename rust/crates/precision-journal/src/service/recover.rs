@@ -7,6 +7,7 @@ use super::journal::Journal;
 use super::opening_checkpoint::OpeningCheckpoint;
 use super::prepared_family_isolation::PreparedFamilyIsolation;
 use crate::constants::{MATERIALIZED_KEY, MAX_ENTRIES_PER_READ};
+use crate::digest::ContentDigest;
 use crate::entry::JournalEntry;
 use crate::error::JournalError;
 use crate::numbering::Sequence;
@@ -259,8 +260,10 @@ impl<S: Store> Journal<S> {
             [changed.before, changed.after],
             wait,
         )?;
-        let found = self.held_file_digest(changed.file, wait)?;
-        if found != changed.before && found != changed.after {
+        let bytes = self.held_file_bytes(changed.file, wait)?;
+        let digest = ContentDigest::of(bytes.as_deref().unwrap_or_default());
+        if digest != changed.before && digest != changed.after {
+            let found = bytes.is_some().then_some(digest);
             return Err(RecoveryConflict::FileDiverged {
                 sequence,
                 file: changed.file,

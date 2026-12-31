@@ -24,9 +24,9 @@ pub enum RecoveryConflict {
     },
     /// A file holds neither the content the entry expects nor the content it writes.
     #[error(
-        "the file {} was changed outside the journal and is kept: it holds {found}, which is neither the \
-         {expected_before} that entry {sequence} expects nor the {expected_after} it writes",
-        .file.relative_path()
+        "the file {} {}; entry {sequence} expects {expected_before} and writes {expected_after}",
+        .file.relative_path(),
+        diverged(*.found)
     )]
     FileDiverged {
         /// The pending entry.
@@ -37,14 +37,14 @@ pub enum RecoveryConflict {
         expected_before: ContentDigest,
         /// Digest of the content the entry writes.
         expected_after: ContentDigest,
-        /// Digest of the content found.
-        found: ContentDigest,
+        /// Digest of the content found, `None` when the file was removed.
+        found: Option<ContentDigest>,
     },
     /// Another program changed a file while the entry replaced it, and then its name again.
     #[error(
-        "the file {} was changed outside the journal while entry {sequence} replaced it: one version has the name, \
-         the other is kept as {}",
+        "the file {} was changed outside the journal while entry {sequence} replaced it: {}{}",
         .file.relative_path(),
+        kept_beside(*.vacant),
         .kept.display()
     )]
     VersionKept {
@@ -54,5 +54,26 @@ pub enum RecoveryConflict {
         file: ProjectFile,
         /// Where the version that no longer has the name is.
         kept: PathBuf,
+        /// Whether the name of the file holds nothing now.
+        vacant: bool,
     },
+}
+
+/// What became of a file that holds neither image of its entry.
+fn diverged(found: Option<ContentDigest>) -> String {
+    match found {
+        Some(found) => {
+            format!("was changed outside the journal and is kept: it holds {found}")
+        }
+        None => String::from("was removed outside the journal and stays removed"),
+    }
+}
+
+/// The words before the path of the version that was kept beside the file.
+const fn kept_beside(vacant: bool) -> &'static str {
+    if vacant {
+        "its name holds nothing, and a version is kept as "
+    } else {
+        "one version has the name, the other is kept as "
+    }
 }

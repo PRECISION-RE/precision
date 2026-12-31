@@ -91,7 +91,7 @@ fn assert_recorded_and_refused(
         &**conflict,
         RecoveryConflict::FileDiverged { file, found, .. }
             if project.root().join(file.relative_path()) == path
-                && *found == ContentDigest::of(outside)
+                && *found == Some(ContentDigest::of(outside))
     ));
     let message = chain(error);
     assert!(message.contains("do not give it again"), "{message}");

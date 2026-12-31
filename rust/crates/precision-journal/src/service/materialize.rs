@@ -89,16 +89,33 @@ impl<S: Store> Journal<S> {
                 file: image.file,
                 expected_before: image.before,
                 expected_after: after,
-                found: digest(found.as_deref()),
+                found: found.as_deref().map(ContentDigest::of),
             }
             .into()),
-            FileChange::SetAside { kept } => Err(RecoveryConflict::VersionKept {
-                sequence,
-                file: image.file,
-                kept,
+            FileChange::SetAside { kept } => {
+                Err(Self::version_kept(sequence, image.file, &path, kept))
             }
-            .into()),
         }
+    }
+
+    /// The conflict of a version kept beside `path`, the file that `sequence` changes.
+    fn version_kept(
+        sequence: Sequence,
+        file: ProjectFile,
+        path: &Path,
+        kept: PathBuf,
+    ) -> JournalError {
+        let vacant = matches!(
+            path.symlink_metadata(),
+            Err(error) if error.kind() == io::ErrorKind::NotFound
+        );
+        RecoveryConflict::VersionKept {
+            sequence,
+            file,
+            kept,
+            vacant,
+        }
+        .into()
     }
 
     /// The failure to change the file at `path` for the entry `sequence`.
@@ -142,12 +159,7 @@ impl<S: Store> Journal<S> {
         .map_err(|failure| Self::change_failure(sequence, &path, failure))?;
         match kept {
             None => Ok(()),
-            Some(kept) => Err(RecoveryConflict::VersionKept {
-                sequence,
-                file,
-                kept,
-            }
-            .into()),
+            Some(kept) => Err(Self::version_kept(sequence, file, &path, kept)),
         }
     }
 
@@ -179,16 +191,6 @@ impl<S: Store> Journal<S> {
     ) -> Result<Option<Vec<u8>>, JournalError> {
         let path = self.path_of(file);
         Self::present(read_held_file(&path, &self.bounds, wait), &path)
-    }
-
-    /// Digest of the bytes of `file`, read as [`Journal::held_file_bytes`] reads them.
-    pub(super) fn held_file_digest(
-        &self,
-        file: ProjectFile,
-        wait: &mut HeldFileWait,
-    ) -> Result<ContentDigest, JournalError> {
-        let bytes = self.held_file_bytes(file, wait)?;
-        Ok(ContentDigest::of(bytes.as_deref().unwrap_or_default()))
     }
 
     /// The digest found for `file` when it matches none of `accepted`; `None` when it matches one of them.

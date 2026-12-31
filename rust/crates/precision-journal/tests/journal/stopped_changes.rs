@@ -1,5 +1,6 @@
 //! A process that stops while a change holds a file aside loses no version, and the next one settles it.
 
+use std::error::Error;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -301,4 +302,37 @@ fn inspection_leaves_the_tree_and_a_displaced_file_unchanged() {
         project.journal.materialized_through().unwrap(),
         Sequence::new(1)
     );
+}
+
+/// The message of `error` and of each of its causes.
+fn chain(error: &dyn Error) -> String {
+    std::iter::successors(Some(error), |&cause| cause.source())
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(": ")
+}
+
+#[test]
+fn a_removed_file_is_told_as_removed_and_not_as_kept() {
+    let project = stopped_project();
+    fs::remove_file(project.file_of(ADDRESS)).unwrap();
+
+    let message = chain(&project.recover().unwrap_err());
+
+    assert!(message.contains("was removed"), "{message}");
+    assert!(!message.contains("is kept"), "{message}");
+}
+
+#[test]
+fn a_version_kept_beside_a_vacant_name_is_not_said_to_have_the_name() {
+    let project = stopped_project();
+    let path = project.file_of(ADDRESS);
+    fs::write(beside(&path, ".precision-exchanged"), OUTSIDE_BYTES).unwrap();
+    fs::remove_file(&path).unwrap();
+
+    let message = chain(&project.recover().unwrap_err());
+
+    assert!(!path.exists());
+    assert!(message.contains(".precision-kept"), "{message}");
+    assert!(!message.contains("has the name"), "{message}");
 }
