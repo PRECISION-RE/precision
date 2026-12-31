@@ -180,3 +180,8 @@ buffa = { git = "ssh://git@github.com/PRECISION-RE/buffa.git", rev = "1360870650
 buffa-codegen = { git = "ssh://git@github.com/PRECISION-RE/buffa.git", rev = "136087065026447e4f301978840bc43579c39b7d" }
 buffa-descriptor = { git = "ssh://git@github.com/PRECISION-RE/buffa.git", rev = "136087065026447e4f301978840bc43579c39b7d" }
 buffa-types = { git = "ssh://git@github.com/PRECISION-RE/buffa.git", rev = "136087065026447e4f301978840bc43579c39b7d" }
+
+# A build without package marker hashes its own executable when a project opens.
+# Unoptimised, that hash takes tens of seconds on a debug executable.
+[profile.dev.package.sha2]
+opt-level = 3
