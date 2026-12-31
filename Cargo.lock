@@ -3967,6 +3967,7 @@ dependencies = [
  "tracing",
  "triomphe",
  "unsize",
+ "windows-permissions",
  "winsafe",
 ]
 

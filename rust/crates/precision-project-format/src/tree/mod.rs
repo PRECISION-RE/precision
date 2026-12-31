@@ -13,8 +13,8 @@ pub use bounded_read::read_bounded;
 pub use durable_file::{remove_file, remove_leftovers, replace_file};
 pub use error::{FileChangeError, FileChangeRefusal, ReadError, RejectionReason, TreeError};
 pub use guarded::{
-    FileChange, change_file_over, change_file_preserving, read_held_file, read_recovered_file,
-    settle_set_aside,
+    FileChange, change_file_over, change_file_preserving, check_replaceable, read_held_file,
+    read_recovered_file, settle_set_aside,
 };
 pub use held_file_wait::HeldFileWait;
 pub use rejected_file::RejectedFile;

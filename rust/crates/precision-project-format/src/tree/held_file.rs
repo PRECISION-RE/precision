@@ -204,7 +204,7 @@ fn is_forbidden_by_rights(path: &Path) -> bool {
 
 /// Whether a handle on `path` refuses its deletion: the system then refuses to open it for deletion.
 #[cfg(windows)]
-fn is_held(path: &Path) -> bool {
+pub(super) fn is_held(path: &Path) -> bool {
     use crate::constants::ERROR_SHARING_VIOLATION;
 
     open_for_deletion(path)
@@ -213,7 +213,7 @@ fn is_held(path: &Path) -> bool {
 
 /// Opens `path` with the right to delete it, which changes nothing.
 #[cfg(windows)]
-fn open_for_deletion(path: &Path) -> io::Result<std::fs::File> {
+pub(super) fn open_for_deletion(path: &Path) -> io::Result<std::fs::File> {
     use std::os::windows::fs::OpenOptionsExt;
 
     use crate::constants::{

@@ -47,8 +47,10 @@ fn files(root: &Path) -> usize {
     fs::read_dir(root).unwrap().count()
 }
 
+/// Only an exchange of names never vacates one: a vacant name beside the backup was emptied afterwards.
+#[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
 #[test]
-fn recovery_respects_a_removal_after_an_atomic_exchange() {
+fn recovery_respects_a_removal_after_an_exchange_of_names() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join(ENTITY_FILE_NAME);
     let exchanged = beside(&path, ".precision-exchanged");
@@ -214,4 +216,17 @@ fn a_crash_with_only_hard_links_available_keeps_the_ambiguous_backup() {
     assert_eq!(fs::read(kept).unwrap(), ORIGINAL_BYTES);
     assert!(!spare.exists());
     assert_eq!(settle(&path), None);
+}
+
+#[test]
+fn a_backup_without_its_proposal_is_a_removal_made_after_the_publication() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join(ENTITY_FILE_NAME);
+    let exchanged = beside(&path, ".precision-exchanged");
+    fs::write(&exchanged, ORIGINAL_BYTES).unwrap();
+
+    assert_eq!(settle(&path), None);
+
+    assert!(!path.exists());
+    assert!(!exchanged.exists());
 }

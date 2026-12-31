@@ -145,6 +145,38 @@ pub(crate) const FILE_SHARE_READ: u32 = 0x0000_0001;
 #[cfg(windows)]
 pub(crate) const FILE_SHARE_DELETE: u32 = 0x0000_0004;
 
+/// The times an extended attribute that grows between its size and its reading is asked.
+#[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
+pub(crate) const ATTRIBUTE_READ_ATTEMPTS: u32 = 3;
+
+/// Win32 right to read a file, its access rights included.
+#[cfg(windows)]
+pub(crate) const GENERIC_READ_ACCESS: u32 = 0x8000_0000;
+
+/// Win32 right to write a file.
+#[cfg(windows)]
+pub(crate) const GENERIC_WRITE_ACCESS: u32 = 0x4000_0000;
+
+/// The times a replacement that stops half-way is made before what it carries is given up.
+#[cfg(windows)]
+pub(crate) const REPLACEMENT_ATTEMPTS: u32 = 3;
+
+/// Win32 right to change the access rights of a file.
+#[cfg(windows)]
+pub(crate) const WRITE_DAC_ACCESS: u32 = 0x0004_0000;
+
+/// How the system writes the start of a list of access rights that inherits none from its folder.
+#[cfg(windows)]
+pub(crate) const PROTECTED_DACL_PREFIX: &str = "D:P";
+
+/// Win32 error of an operation that the file system does not implement.
+#[cfg(windows)]
+pub(crate) const ERROR_INVALID_FUNCTION: i32 = 1;
+
+/// Win32 error of a request that is not supported.
+#[cfg(windows)]
+pub(crate) const ERROR_NOT_SUPPORTED: i32 = 50;
+
 /// Win32 error of a replacement that could not remove the replaced file, which stays as it was.
 #[cfg(windows)]
 pub(crate) const ERROR_UNABLE_TO_REMOVE_REPLACED: i32 = 1175;

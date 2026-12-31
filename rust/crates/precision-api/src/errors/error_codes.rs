@@ -13,7 +13,7 @@ use super::constants::{
     ENTRY_NOT_OWNED_REMEDY, FILE_DENIED_REMEDY, HELD_OPEN_REMEDY, INPUT_IN_USE_REMEDY,
     INTERNAL_ERROR_MESSAGE, NO_FUNCTION_REMEDY, NOT_MATERIALIZED_REMEDY, NOTHING_OWNED_REMEDY,
     PENDING_ENTRY_REMEDY, READ_ONLY_REMEDY, REPORT_DAMAGED_REMEDY, REPORT_MISSING_REMEDY,
-    REVERT_CONFLICT_REMEDY, REVERT_NOT_OWNED_REMEDY, UNWRITTEN_REMEDY,
+    REVERT_CONFLICT_REMEDY, REVERT_NOT_OWNED_REMEDY, RIGHTS_NOT_CARRIED_REMEDY, UNWRITTEN_REMEDY,
 };
 use super::error_diagnostic::ErrorDiagnostic;
 use super::refusal_detail::{with_remedies, with_remedy};
@@ -244,6 +244,7 @@ impl ErrorCodes {
                 FileChangeRefusal::HeldOpen { .. } => HELD_OPEN_REMEDY,
                 FileChangeRefusal::ReadOnly { .. } => READ_ONLY_REMEDY,
                 FileChangeRefusal::Denied { .. } => FILE_DENIED_REMEDY,
+                FileChangeRefusal::RightsNotCarried { .. } => RIGHTS_NOT_CARRIED_REMEDY,
             })
     }
 

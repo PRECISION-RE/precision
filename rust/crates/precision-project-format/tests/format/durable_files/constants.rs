@@ -14,6 +14,12 @@ pub(super) const LONG_TARGET_UNITS: usize = 300;
 #[cfg(windows)]
 pub(super) const DIRECTORY_COMPONENT_UNITS: usize = 32;
 
+/// The names one file of an NTFS volume takes at most.
+///
+/// See <https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-createhardlinkw>.
+#[cfg(windows)]
+pub(super) const NAMES_OF_A_FILE: u32 = 1024;
+
 /// Entity leaf used by the materialization fixture.
 pub(super) const ENTITY_FILE_NAME: &str = "1000.jsonl";
 

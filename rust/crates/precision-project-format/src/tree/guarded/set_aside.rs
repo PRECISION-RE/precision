@@ -41,10 +41,12 @@ pub(super) fn exchanged_of(target: &Path) -> PathBuf {
 }
 
 /// Whether a failed publication left a version to inspect before any retry.
+///
+/// A proposal beside a name that still has its file is one of this change, which the next attempt withdraws.
 pub(super) fn unsettled(target: &Path) -> io::Result<bool> {
     Ok(present(&aside_of(target))?
         || present(&exchanged_of(target))?
-        || present(&proposal_of(target))?)
+        || (present(&proposal_of(target))? && !present(target)?))
 }
 
 /// The name of `target` with `suffix`, in the same directory.
@@ -131,20 +133,32 @@ pub(super) fn settle(
     if !present(aside)? {
         return Ok(None);
     }
-    if !present(target)? {
-        match publish_private(aside, target) {
-            Ok(()) => {
-                tracing::warn!(target = %target.display(), "restored a file after an interrupted change");
-                return Ok(None);
-            }
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
-            Err(error) => return Err(FileChangeError::Change(error)),
-        }
+    if !present(target)? && restore(aside, target, wait)? {
+        tracing::warn!(target = %target.display(), "restored a file after an interrupted change");
+        return Ok(None);
     }
     match judge_aside(target, aside, judge, bounds, wait)? {
         FileChange::SetAside { kept } => Ok(Some(kept)),
         _ => Ok(None),
     }
+}
+
+/// Gives the vacant name `target` to the file at `from`, once a program that holds it lets go within `wait`.
+///
+/// False when another program has taken the name meanwhile.
+fn restore(from: &Path, target: &Path, wait: &mut HeldFileWait) -> Result<bool, FileChangeError> {
+    wait_out_holders(
+        from,
+        &Cell::default(),
+        false,
+        wait,
+        || match publish_private(from, target) {
+            Ok(()) => Ok(true),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(false),
+            Err(error) => Err(error),
+        },
+    )
+    .map_err(FileChangeError::Change)
 }
 
 /// Settle a stopped replacement. A pending proposal proves that no exclusive publication
@@ -169,13 +183,11 @@ fn settle_replacement(
             return keep(&proposal, target).map(Some);
         }
         if !present(target)? && present(exchanged)? {
-            match publish_private(exchanged, target) {
-                Ok(()) => {}
-                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
-                Err(error) => return Err(error.into()),
-            }
+            restore(exchanged, target, wait)?;
         }
-        fs::remove_file(proposal)?;
+        if unaccepted(&proposal, |bytes| (judge.wrote)(Some(bytes)), bounds, wait)?.is_some() {
+            return keep(&proposal, target).map(Some);
+        }
     }
     if !present(exchanged)? {
         return Ok(None);
@@ -259,7 +271,7 @@ fn put_back(
         Some(current) if (judge.wrote)(Some(&current)) => {
             let back = beside(target, ASIDE_BACK_SUFFIX);
             let restored = wait_out_holders(target, &Cell::default(), true, wait, || {
-                take_place(target, aside, &back, None, &exchange)
+                take_place(target, aside, &back, None, &exchange, &|| {})
             })
             .map_err(FileChangeError::Change)?;
             let back = restored.path();

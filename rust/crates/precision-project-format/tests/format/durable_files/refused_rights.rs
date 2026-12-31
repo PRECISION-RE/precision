@@ -2,8 +2,6 @@
 
 use std::cell::Cell;
 use std::fs;
-use std::path::Path;
-use std::process::Command;
 
 use precision_project_format::{
     FileChangeError, FileChangeRefusal, HeldFileWait, change_file_over,
@@ -11,16 +9,7 @@ use precision_project_format::{
 use precision_resource_bounds::ResourceBounds;
 
 use super::constants::{ENTITY_FILE_NAME, EVERY_ACCOUNT, ORIGINAL_BYTES, REPLACEMENT_BYTES};
-
-/// Runs `icacls` on `path`: Windows offers no way to edit rights to a program without unsafe code.
-fn icacls(path: &Path, arguments: &[&str]) {
-    let output = Command::new("icacls")
-        .arg(path)
-        .args(arguments)
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "{output:?}");
-}
+use super::icacls::icacls;
 
 #[test]
 fn a_file_whose_deletion_is_denied_is_refused_at_the_first_denial() {

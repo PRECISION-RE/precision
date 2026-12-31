@@ -78,8 +78,8 @@ pub use merge::{
 pub use tree::{
     FileChange, FileChangeError, FileChangeRefusal, HeldFileWait, ReadError, RejectedFile,
     RejectionReason, TreeError, TreeImport, TreeReader, change_file_over, change_file_preserving,
-    read_bounded, read_held_file, read_recovered_file, remove_file, remove_leftovers, replace_file,
-    settle_set_aside,
+    check_replaceable, read_bounded, read_held_file, read_recovered_file, remove_file,
+    remove_leftovers, replace_file, settle_set_aside,
 };
 pub use version::{FormatError, FormatVersion};
 

@@ -58,3 +58,5 @@ pub(super) const HELD_OPEN_REMEDY: &str = "Close the program that holds the file
 pub(super) const READ_ONLY_REMEDY: &str = "Check the read-only attribute of the file.";
 pub(super) const FILE_DENIED_REMEDY: &str =
     "Check the access rights of this account on the file and its directory.";
+pub(super) const RIGHTS_NOT_CARRIED_REMEDY: &str =
+    "Check the owner and the access rights of the file and of its directory.";

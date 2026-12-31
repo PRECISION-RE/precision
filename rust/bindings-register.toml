@@ -33,7 +33,7 @@ dependents = ["precision-project-format", "precision-transport"]
 [[binding]]
 crate = "winsafe"
 kind = "operating-system-interface"
-reason = "Declares the Win32 file replacement and exclusive move interfaces directly and exposes safe Rust calls."
+reason = "Declares the Win32 file replacement, attribute and exclusive move interfaces and exposes safe Rust calls."
 dependents = ["precision-project-format"]
 
 [[binding]]
@@ -55,7 +55,7 @@ crate = "windows-permissions"
 kind = "binding-user"
 reason = "Reads and replaces Windows file security descriptors through safe handle APIs, reaching winapi."
 replacement = "Safe file-security operations in the standard library or a maintained pure-Rust crate."
-dependents = ["precision-transport"]
+dependents = ["precision-project-format", "precision-transport"]
 
 [[binding]]
 crate = "same-file"

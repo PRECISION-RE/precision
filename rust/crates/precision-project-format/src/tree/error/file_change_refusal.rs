@@ -28,6 +28,18 @@ pub enum FileChangeRefusal {
         #[source]
         source: io::Error,
     },
+    /// The owner and the access rights of the file cannot be given to the file that would take its place.
+    #[error(
+        "{path} is not replaced, since the file that would take its place cannot be given its owner and access \
+         rights; check the rights of this account on the file and its directory"
+    )]
+    RightsNotCarried {
+        /// The file that stays as it was.
+        path: PathBuf,
+        /// What the system refused.
+        #[source]
+        source: io::Error,
+    },
     /// The system denies the change of a file that no program holds and that is not read-only.
     #[error(
         "the system denies the change of {path}; check the rights of this account on it and its directory"

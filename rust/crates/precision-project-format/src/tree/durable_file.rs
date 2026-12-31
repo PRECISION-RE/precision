@@ -85,17 +85,23 @@ pub(super) fn existing_target(path: &Path) -> io::Result<PathBuf> {
 
 /// The temporary sibling of `target`, holding `bytes` flushed to the disk and closed.
 pub(super) fn stage(target: &Path, bytes: &[u8]) -> io::Result<TempPath> {
-    let mut temporary = Builder::new()
+    let mut staged = temporary().make_in(directory_of(target), create_staged)?;
+    staged.write_all(bytes)?;
+    staged.as_file().sync_all()?;
+    Ok(staged.into_temp_path())
+}
+
+/// Names that [`remove_leftovers`] takes away when a stopped process leaves one.
+pub(super) fn temporary() -> Builder<'static, 'static> {
+    let mut names = Builder::new();
+    names
         .prefix(TEMPORARY_FILE_PREFIX)
-        .suffix(TEMPORARY_FILE_SUFFIX)
-        .make_in(directory_of(target), create_staged)?;
-    temporary.write_all(bytes)?;
-    temporary.as_file().sync_all()?;
-    Ok(temporary.into_temp_path())
+        .suffix(TEMPORARY_FILE_SUFFIX);
+    names
 }
 
 /// Creates the temporary sibling of a replacement as an ordinary file, without the temporary attribute of Windows.
-fn create_staged(candidate: &Path) -> io::Result<fs::File> {
+pub(super) fn create_staged(candidate: &Path) -> io::Result<fs::File> {
     let mut options = fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]

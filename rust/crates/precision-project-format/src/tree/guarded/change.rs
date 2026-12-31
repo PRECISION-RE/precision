@@ -6,15 +6,15 @@
 //! On Unix an existing descriptor can still write after the last comparison.
 
 use std::cell::Cell;
-use std::fs::{File, OpenOptions};
+use std::fs::{self, File, OpenOptions};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use precision_resource_bounds::ResourceBounds;
 use tempfile::TempPath;
 
-#[cfg(unix)]
-use super::attributes::carry;
+use super::attributes::{NotCarried, stage_over};
 use super::displaced::Displaced;
 use super::file_change::FileChange;
 use super::judge::Judge;
@@ -27,9 +27,12 @@ use crate::tree::bounded_read::{read_bounded, read_opened};
 use crate::tree::durable_file::{
     directory_of, existing_target, native_target, stage, sync_directory,
 };
-use crate::tree::error::{FileChangeError, ReadError};
-use crate::tree::held_file::{is_denial, wait_out_holders};
+use crate::tree::error::{FileChangeError, FileChangeRefusal, ReadError};
+use crate::tree::held_file::{is_denial, refusal, wait_out_holders};
 use crate::tree::held_file_wait::HeldFileWait;
+
+#[cfg(windows)]
+use crate::constants::ERROR_ACCESS_DENIED;
 
 /// Writes `replacement` at `path`, or removes the file, only over content that `admits` accepts to lose.
 ///
@@ -173,20 +176,29 @@ pub(super) fn read_present(
     }
 }
 
-/// The two steps of a change that a test takes the place of.
+/// The steps of a change that a test takes the place of.
 #[derive(Clone, Copy)]
 struct Steps<'steps> {
     /// Runs after the look that decides and before the name changes.
     between: &'steps dyn Fn(),
     /// The step of the system that puts a file under a name and sets the other aside.
     exchange: &'steps Exchange,
+    /// Runs while the name is vacant, between the two moves of a system without that step.
+    vacated: &'steps dyn Fn(),
+    /// Makes the file that takes the place of the one opened for comparison.
+    stage: &'steps Stage,
 }
+
+/// The step that makes the file that takes the place of another, with what that one holds beside its content.
+type Stage = dyn Fn(&File, &Path, &[u8]) -> io::Result<(TempPath, NotCarried)>;
 
 impl Steps<'_> {
     fn of_the_system() -> Self {
         Self {
             between: &|| {},
             exchange: &exchange,
+            vacated: &|| {},
+            stage: &stage_over,
         }
     }
 }
@@ -292,8 +304,7 @@ fn change_with(
     })
 }
 
-/// Each attempt stages and flushes before the decisive read. A failed Windows replacement
-/// may already have copied attributes and named streams into the sibling, even on failure 1177.
+/// Each attempt stages and flushes anew, so what it carries is that of this attempt.
 fn publish(
     target: &Path,
     replacement: Option<&[u8]>,
@@ -303,22 +314,47 @@ fn publish(
     steps: Steps<'_>,
 ) -> Result<Step, FileChangeError> {
     let staged_path = Cell::default();
+    let proposal = proposal_of(target);
     wait_out_holders(target, &staged_path, replacement.is_some(), wait, || {
-        let mut staged = replacement.map(|bytes| stage(target, bytes)).transpose()?;
-        staged_path.set(staged.as_ref().map(|file| file.to_path_buf()));
-        match attempt(target, bounds, judge, staged.as_mut(), steps) {
+        withdraw_proposal(target)?;
+        staged_path.set(None);
+        match attempt(target, bounds, judge, replacement, &staged_path, steps) {
             Err(error) if unsettled(target)? => Ok(Ok(Step::Interrupted(error))),
-            outcome => outcome,
+            outcome => {
+                // A program that holds the proposal is the holder to name.
+                if proposal.symlink_metadata().is_ok() {
+                    staged_path.set(Some(proposal.clone()));
+                }
+                outcome
+            }
         }
     })?
 }
 
+/// Removes the proposal that a failed attempt left beside a name that still has its file.
+///
+/// A program that holds it is waited for like a holder of the file.
+fn withdraw_proposal(target: &Path) -> io::Result<()> {
+    if target.symlink_metadata().is_err() || unsettled(target)? {
+        return Ok(());
+    }
+    match fs::remove_file(proposal_of(target)) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        outcome => outcome,
+    }
+}
+
 /// Reopens the target on each attempt and compares its bytes just before publication.
+///
+/// The file that is to take its place is written before the decisive look, which leaves little time between that
+/// look and the change of the name.
+/// `staged_path` receives it.
 fn attempt(
     target: &Path,
     bounds: &ResourceBounds,
     judge: Judge<'_>,
-    staged: Option<&mut TempPath>,
+    replacement: Option<&[u8]>,
+    staged_path: &Cell<Option<PathBuf>>,
     steps: Steps<'_>,
 ) -> io::Result<Result<Step, FileChangeError>> {
     let guard = match open_guard(target) {
@@ -327,9 +363,14 @@ fn attempt(
         Err(error) if is_denial(target, &error) => return Err(error),
         Err(error) => return Ok(Err(ReadError::Io(error).into())),
     };
-    #[cfg(unix)]
-    if let (Some(file), Some(sibling)) = (&guard, staged.as_deref()) {
-        carry(file, sibling)?;
+    // A file that cannot be replaced is still looked at: one that the change refuses is told as such.
+    let staged = match (&guard, replacement) {
+        (_, None) => Ok(None),
+        (None, Some(bytes)) => stage(target, bytes).map(Some),
+        (Some(file), Some(bytes)) => stage_in_place_of(file, target, bytes, steps).map(Some),
+    };
+    if let Ok(Some(file)) = &staged {
+        staged_path.set(Some(file.to_path_buf()));
     }
     let found = match guard.as_ref().map(|file| read_opened(file, bounds)) {
         None => None,
@@ -343,8 +384,9 @@ fn attempt(
     if !(judge.admits)(found.as_deref()) {
         return Ok(Ok(Step::Settled(FileChange::Refused(found))));
     }
+    let mut staged = staged?;
     (steps.between)();
-    let step = match (guard, staged) {
+    let step = match (guard, staged.as_mut()) {
         (None, Some(staged)) => {
             publish_private(staged, target).map_err(look_again)?;
             staged.disable_cleanup(true);
@@ -359,6 +401,7 @@ fn attempt(
                 &exchanged_of(target),
                 Some(&proposal_of(target)),
                 steps.exchange,
+                steps.vacated,
             )
             .map_err(look_again)?;
             staged.disable_cleanup(true);
@@ -370,6 +413,88 @@ fn attempt(
         }
     };
     Ok(Ok(step))
+}
+
+/// The file that takes the place of `target`, opened as `file`, holding `bytes`.
+fn stage_in_place_of(
+    file: &File,
+    target: &Path,
+    bytes: &[u8],
+    steps: Steps<'_>,
+) -> io::Result<TempPath> {
+    // The moves of a replacement would take the place of a read-only file all the same.
+    refuse_read_only(file)?;
+    let (staged, left) = (steps.stage)(file, target, bytes)?;
+    tell_what_is_not_carried(target, &left);
+    Ok(staged)
+}
+
+/// Refuses the replacement of a read-only file, which the moves of a replacement would not refuse.
+#[cfg(windows)]
+fn refuse_read_only(file: &File) -> io::Result<()> {
+    if file.metadata()?.permissions().readonly() {
+        return Err(io::Error::from_raw_os_error(ERROR_ACCESS_DENIED));
+    }
+    Ok(())
+}
+
+/// The mode of a file does not forbid its replacement on this system.
+#[cfg(not(windows))]
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "the check of every system has one signature, and another one can fail"
+)]
+fn refuse_read_only(_file: &File) -> io::Result<()> {
+    Ok(())
+}
+
+/// Warns once that a replacement keeps less than its file held beside the content.
+fn tell_what_is_not_carried(target: &Path, left: &NotCarried) {
+    static TOLD: AtomicBool = AtomicBool::new(false);
+    if !left.is_nothing() && !TOLD.swap(true, Ordering::Relaxed) {
+        tracing::warn!(
+            path = %target.display(),
+            "a replaced file keeps its access rights, but not {left}"
+        );
+    }
+}
+
+/// Refuses, before anything is recorded, a file that its replacement could not take the place of for its rights.
+///
+/// The steps of a change are played on an empty file, which is then removed.
+/// A file that does not exist, a link and a read-only file are left to the change itself, and so is a file that a
+/// program holds.
+///
+/// # Errors
+///
+/// [`FileChangeRefusal::RightsNotCarried`](crate::tree::FileChangeRefusal::RightsNotCarried) or
+/// [`FileChangeRefusal::Denied`](crate::tree::FileChangeRefusal::Denied) inside the error,
+/// and the errors of the file system.
+pub fn check_replaceable(path: &Path) -> io::Result<()> {
+    let target = existing_target(path)?;
+    match target.symlink_metadata() {
+        Ok(entry) if entry.is_file() && !is_refused_as_read_only(&entry) => {}
+        Ok(_) => return Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+    }
+    let tried = open_guard(&target).and_then(|file| stage_over(&file, &target, &[]).map(drop));
+    match tried {
+        Err(error) if is_denial(&target, &error) => {
+            let refused = refusal(&target, None, true, error);
+            match FileChangeRefusal::carried_by(&refused) {
+                // A held file is waited for by the change.
+                Some(FileChangeRefusal::HeldOpen { .. }) => Ok(()),
+                _ => Err(refused),
+            }
+        }
+        tried => tried,
+    }
+}
+
+/// Whether the change refuses the file for its read-only attribute.
+fn is_refused_as_read_only(entry: &fs::Metadata) -> bool {
+    cfg!(windows) && entry.permissions().readonly()
 }
 
 /// A file that left its name between the look and the change is looked at again, like one that appeared.

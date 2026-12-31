@@ -40,6 +40,7 @@ unsize.workspace = true
 rustix = { workspace = true, features = ["fs"] }
 
 [target.'cfg(windows)'.dependencies]
+windows-permissions.workspace = true
 winsafe.workspace = true
 
 [dev-dependencies]
