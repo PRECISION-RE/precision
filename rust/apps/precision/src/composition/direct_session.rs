@@ -2,7 +2,7 @@ use std::ops::ControlFlow;
 use std::sync::Arc;
 
 use precision_api::Api;
-use precision_operations::{Operations, OperationsConfig};
+use precision_operations::{OperationError, Operations, OperationsConfig};
 use precision_project::{
     OpenAttempt, OpenAuthority, OpenOptions, OpenOutcome, PreparedProjectIsolations, Project,
     ProjectError,
@@ -238,7 +238,15 @@ impl DirectSession {
                 }
             }
             Err(error) => {
-                CheckpointNotice::Failed.report(format, &result);
+                let notice = match &error {
+                    ApplicationError::Checkpoint(OperationError::Project(project))
+                        if project.pending_entry().is_some() =>
+                    {
+                        CheckpointNotice::Pending
+                    }
+                    _ => CheckpointNotice::Failed,
+                };
+                notice.report(format, &result);
                 if result.is_ok() {
                     return Err(error);
                 }

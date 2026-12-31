@@ -11,6 +11,8 @@ use crate::error::ApplicationError;
 pub(crate) enum CheckpointNotice {
     /// The checkpoint or its worker failed. A previous run may already have committed.
     Failed,
+    /// A recorded entry is not in the tree, so no checkpoint was made.
+    Pending,
     /// The pending entries wait for Git.
     Postponed(GitOperation),
 }
@@ -29,7 +31,7 @@ impl CheckpointNotice {
         };
         let message = match format {
             OutputFormat::Json => match self {
-                Self::Failed => serde_json::json!({
+                Self::Failed | Self::Pending => serde_json::json!({
                     "event": "sessionCheckpoint", "command": command, "checkpoint": "failed"
                 }),
                 Self::Postponed(operation) => serde_json::json!({
@@ -42,6 +44,9 @@ impl CheckpointNotice {
                 Self::Failed => {
                     format!("the command {command}. Check `precision status` before retrying it")
                 }
+                Self::Pending => format!(
+                    "the command {command}. A recorded entry is not yet written to the tree, so no checkpoint was made"
+                ),
                 Self::Postponed(operation) => format!(
                     "the command {command}. Git postponed the checkpoint ({operation}). Entries wait in the journal"
                 ),

@@ -416,8 +416,9 @@ pub enum JournalError {
     },
     /// The entry of the command is recorded, and its files are not all written to the tree.
     #[error(
-        "the command is recorded as entry {sequence} and is not yet written to the tree; do not give it again: \
-         the next command that changes the project writes it first"
+        "the command is recorded as entry {sequence} and is not yet written to the tree; do not give it again: an \
+         open session writes it once what stops it is lifted, and without one the next command on the project \
+         writes it first"
     )]
     Unwritten {
         /// The entry that stays pending.

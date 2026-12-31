@@ -22,6 +22,9 @@ mod executable_identity;
 #[cfg(feature = "mcp")]
 mod generated_windows;
 #[cfg(test)]
+#[cfg(windows)]
+mod held_entry;
+#[cfg(test)]
 mod lift_store_layout;
 #[cfg(test)]
 #[cfg(feature = "mcp")]

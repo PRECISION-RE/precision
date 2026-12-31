@@ -1,4 +1,4 @@
-use precision_journal::{CheckpointPlan, CheckpointRecord};
+use precision_journal::{CheckpointPlan, CheckpointRecord, JournalError};
 use precision_project_format::{ProjectFile, ProjectManifest};
 use precision_store::Store;
 use precision_version_control::{
@@ -74,7 +74,10 @@ impl<S: Store, V: VersionControl> Project<S, V> {
                 },
             );
         }
-        self.journal.write_pending(self.current_base()?.as_ref())?;
+        // A checkpoint records no command: an entry it cannot write is told as a pending one.
+        self.journal
+            .write_pending(self.current_base()?.as_ref())
+            .map_err(JournalError::still_pending)?;
         let Some(plan) = self.journal.plan_checkpoint()? else {
             return Ok(CheckpointOutcome::NothingPending);
         };
