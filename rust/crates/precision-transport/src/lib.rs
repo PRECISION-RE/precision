@@ -19,7 +19,7 @@ mod platform;
 mod server;
 
 pub use client::{DaemonLink, EndpointClient, LocalBody, LocalTransport};
-pub use endpoint::{AccountId, EndpointDirectory, EndpointName, EndpointRecord};
+pub use endpoint::{AccountId, EndpointDirectory, EndpointName, EndpointRecord, ProjectKey};
 #[cfg(windows)]
 pub use error::SecurityIdentifierError;
 pub use error::{AccountIdError, EndpointNameError, ExchangeError, TransportError};

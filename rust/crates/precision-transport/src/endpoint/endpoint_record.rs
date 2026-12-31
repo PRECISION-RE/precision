@@ -9,6 +9,7 @@ use sha2::{Digest, Sha256};
 use super::RecordStagingDirectory;
 use super::account_id::AccountId;
 use super::endpoint_name::EndpointName;
+use super::project_key::ProjectKey;
 use super::random::random_hex;
 use crate::constants::{
     ENDPOINT_NONCE_BYTES, HEX_CHARACTERS_PER_BYTE, MAX_RECORD_BYTES, RECORD_FILE_NAME,
@@ -27,10 +28,22 @@ pub struct EndpointRecord {
     nonce: String,
     account: AccountId,
     process: u32,
+    project: ProjectKey,
+}
+
+/// The members of a record that names no project, the shape an older build writes.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+#[expect(dead_code, reason = "the shape alone tells the record apart")]
+struct RecordWithoutProject {
+    name: EndpointName,
+    nonce: String,
+    account: AccountId,
+    process: u32,
 }
 
 impl EndpointRecord {
-    /// A record for a fresh endpoint of the process `process` running as `account`.
+    /// A record for a fresh endpoint of the process `process` running as `account`, serving `project`.
     ///
     /// # Errors
     ///
@@ -39,12 +52,14 @@ impl EndpointRecord {
         name: EndpointName,
         account: AccountId,
         process: u32,
+        project: ProjectKey,
     ) -> Result<Self, TransportError> {
         Ok(Self {
             name,
             nonce: random_hex(ENDPOINT_NONCE_BYTES)?,
             account,
             process,
+            project,
         })
     }
 
@@ -64,6 +79,12 @@ impl EndpointRecord {
     #[must_use]
     pub const fn process(&self) -> u32 {
         self.process
+    }
+
+    /// The project the daemon serves.
+    #[must_use]
+    pub const fn project(&self) -> &ProjectKey {
+        &self.project
     }
 
     /// The answer a daemon holding this record's nonce gives to `challenge`.
@@ -221,6 +242,7 @@ impl EndpointRecord {
     /// [`TransportError::NoDaemon`] when no record is published.
     /// [`TransportError::LockHeldByAnotherAccount`] when this account cannot open the record.
     /// [`TransportError::RecordTooLarge`] when the record exceeds its size bound.
+    /// [`TransportError::RecordOfAnOlderBuild`] when the record names no project.
     /// [`TransportError::RecordNotJson`] when its JSON is invalid.
     /// [`TransportError::RecordNonceLengthMismatch`] when the encoded nonce has the wrong length.
     /// [`TransportError::RecordNonceForbiddenCharacter`] when the nonce contains non-hexadecimal text.
@@ -274,11 +296,8 @@ impl EndpointRecord {
                 path: path.to_path_buf(),
             });
         }
-        let record: Self =
-            serde_json::from_slice(&bytes).map_err(|source| TransportError::RecordNotJson {
-                path: path.to_path_buf(),
-                source,
-            })?;
+        let record: Self = serde_json::from_slice(&bytes)
+            .map_err(|source| Self::refused_content(&bytes, path, source))?;
         let expected = ENDPOINT_NONCE_BYTES * HEX_CHARACTERS_PER_BYTE;
         if record.nonce.len() != expected {
             return Err(TransportError::RecordNonceLengthMismatch {
@@ -298,6 +317,16 @@ impl EndpointRecord {
             });
         }
         Ok(record)
+    }
+
+    /// Why `bytes`, read from `path`, are not a record.
+    fn refused_content(bytes: &[u8], path: &Path, source: serde_json::Error) -> TransportError {
+        let path = path.to_path_buf();
+        if serde_json::from_slice::<RecordWithoutProject>(bytes).is_ok() {
+            TransportError::RecordOfAnOlderBuild { path }
+        } else {
+            TransportError::RecordNotJson { path, source }
+        }
     }
 
     /// Removes the record published in `directory`; a record already gone is not an error.
@@ -320,14 +349,29 @@ mod tests {
     #[cfg(windows)]
     use super::RecordStagingDirectory;
     use super::{EndpointName, EndpointRecord};
-    use crate::endpoint::AccountId;
+    use crate::endpoint::{AccountId, ProjectKey};
     use crate::error::TransportError;
+
+    /// The members of a record that names no project, with a nonce of `character`.
+    fn members(name: &str, nonce: &str) -> String {
+        format!(r#""name":"{name}","nonce":"{nonce}","account":"uid:1","process":1"#)
+    }
+
+    /// A record with `nonce`, written as a daemon writes one.
+    fn record_text(nonce: &str) -> String {
+        format!(
+            r#"{{{},"project":"{}"}}"#,
+            members("precision-ab", nonce),
+            "b".repeat(64)
+        )
+    }
 
     fn record() -> EndpointRecord {
         EndpointRecord::new(
             EndpointName::generate().unwrap(),
             AccountId::parse("S-1-5-21-1-2-3-1001").unwrap(),
             4242,
+            ProjectKey::of(std::path::Path::new(".")).unwrap(),
         )
         .unwrap()
     }
@@ -467,12 +511,24 @@ mod tests {
     }
 
     #[test]
+    fn a_record_that_names_no_project_is_one_of_an_older_build() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = EndpointRecord::path_in(directory.path());
+        let text = format!("{{{}}}", members("precision-ab", &"a".repeat(64)));
+        std::fs::write(&path, text).unwrap();
+
+        let error = EndpointRecord::read(directory.path()).unwrap_err();
+
+        assert!(
+            matches!(&error, TransportError::RecordOfAnOlderBuild { path: read } if *read == path),
+            "{error:?}"
+        );
+    }
+
+    #[test]
     fn a_record_with_a_name_that_is_not_ours_is_refused() {
         let directory = tempfile::tempdir().unwrap();
-        let text = format!(
-            r#"{{"name":"../escape","nonce":"{}","account":"uid:1","process":1}}"#,
-            "a".repeat(64)
-        );
+        let text = format!("{{{}}}", members("../escape", &"a".repeat(64)));
         std::fs::write(EndpointRecord::path_in(directory.path()), text).unwrap();
 
         let error = EndpointRecord::read(directory.path()).unwrap_err();
@@ -486,10 +542,7 @@ mod tests {
     #[test]
     fn a_record_whose_nonce_is_not_hexadecimal_is_refused() {
         let directory = tempfile::tempdir().unwrap();
-        let text = format!(
-            r#"{{"name":"precision-ab","nonce":"{}","account":"uid:1","process":1}}"#,
-            "z".repeat(64)
-        );
+        let text = record_text(&"z".repeat(64));
         std::fs::write(EndpointRecord::path_in(directory.path()), text).unwrap();
 
         let error = EndpointRecord::read(directory.path()).unwrap_err();
@@ -507,9 +560,7 @@ mod tests {
     fn a_nonce_length_mismatch_reports_both_lengths() {
         for nonce in ["", "a", &"a".repeat(65)] {
             let directory = tempfile::tempdir().unwrap();
-            let text = format!(
-                r#"{{"name":"precision-ab","nonce":"{nonce}","account":"uid:1","process":1}}"#
-            );
+            let text = record_text(nonce);
             std::fs::write(EndpointRecord::path_in(directory.path()), text).unwrap();
 
             let error = EndpointRecord::read(directory.path()).unwrap_err();

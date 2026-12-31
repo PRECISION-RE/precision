@@ -2,10 +2,15 @@
 
 use std::path::Path;
 
-use precision_transport::{EndpointClient, EndpointDirectory, TransportError};
+use precision_transport::{
+    AccountId, EndpointClient, EndpointDirectory, EndpointRecord, TransportError,
+};
 
 use crate::constants::RESTARTED_SEQUENCE;
-use crate::support::{JOURNAL_SEQUENCE, RunningDaemon, journal_sequence, private_directory};
+use crate::scripted_peer::{Script, ScriptedPeer};
+use crate::support::{
+    JOURNAL_SEQUENCE, RunningDaemon, journal_sequence, private_directory, record_of,
+};
 
 #[tokio::test]
 async fn two_projects_of_one_chosen_folder_are_served_at_once_each_by_its_own_daemon() {
@@ -28,4 +33,26 @@ async fn two_projects_of_one_chosen_folder_are_served_at_once_each_by_its_own_da
     );
     first_daemon.stop().await;
     second_daemon.stop().await;
+}
+
+#[tokio::test]
+async fn a_record_moved_from_the_folder_of_another_project_is_refused_and_nothing_is_sent() {
+    let folder = private_directory();
+    let projects = [(); 2].map(|()| tempfile::tempdir().unwrap());
+    let [asked, other] = projects
+        .each_ref()
+        .map(|project| EndpointDirectory::chosen(folder.path(), project.path()).unwrap());
+    asked.prepare().unwrap();
+    let record = record_of(&other, AccountId::current().unwrap());
+    let peer = ScriptedPeer::listen(folder.path(), record.name(), Script::Stranger).await;
+    record.publish(asked.path()).unwrap();
+
+    let refused = EndpointClient::connect(&asked).await.unwrap_err();
+
+    assert!(
+        matches!(&refused, TransportError::RecordOfAnotherProject { path }
+            if *path == EndpointRecord::path_in(asked.path())),
+        "{refused:?}"
+    );
+    assert!(peer.received().is_empty(), "{:?}", peer.received());
 }

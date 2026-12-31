@@ -1,15 +1,10 @@
+#[cfg(windows)]
 use std::fs;
 use std::path::{Path, PathBuf};
 
-#[cfg(unix)]
-use std::os::unix::ffi::OsStrExt;
-#[cfg(windows)]
-use std::os::windows::ffi::OsStrExt;
-
-use sha2::{Digest, Sha256};
-
 #[cfg(windows)]
 use super::AccountId;
+use super::ProjectKey;
 use crate::constants::{ENDPOINTS_DIRECTORY, PRIVATE_PARENT_DIRECTORY};
 use crate::error::TransportError;
 use crate::platform;
@@ -26,6 +21,7 @@ use crate::platform;
 pub struct EndpointDirectory {
     path: PathBuf,
     root: Root,
+    project: ProjectKey,
 }
 
 /// What the folder of a project is below; the sockets of Unix are in it.
@@ -46,11 +42,12 @@ impl EndpointDirectory {
     /// [`TransportError::ProjectPath`] when the project cannot be made canonical.
     pub fn of_project(project: &Path) -> Result<Self, TransportError> {
         let base = platform::private_base().ok_or(TransportError::NoPrivateLocation)?;
-        let key = Self::key_of(project)?;
+        let project = ProjectKey::of(project)?;
         let root = base.join(PRIVATE_PARENT_DIRECTORY);
         Ok(Self {
-            path: root.join(ENDPOINTS_DIRECTORY).join(key),
+            path: root.join(ENDPOINTS_DIRECTORY).join(project.as_str()),
             root: Root::Private(root),
+            project,
         })
     }
 
@@ -61,41 +58,27 @@ impl EndpointDirectory {
     /// [`TransportError::ProjectPath`] when the project cannot be made canonical.
     pub fn chosen(folder: impl Into<PathBuf>, project: &Path) -> Result<Self, TransportError> {
         let folder = folder.into();
-        let name = Self::key_of(project)?;
+        let project = ProjectKey::of(project)?;
+        let name = project.as_str().to_owned();
         #[cfg(windows)]
         let name = name_for_account(&name, &AccountId::current()?);
         Ok(Self {
             path: folder.join(name),
             root: Root::Chosen(folder),
+            project,
         })
-    }
-
-    fn key_of(project: &Path) -> Result<String, TransportError> {
-        let canonical =
-            fs::canonicalize(project).map_err(|source| TransportError::ProjectPath {
-                path: project.to_path_buf(),
-                source,
-            })?;
-        Ok(Self::project_key(&canonical))
-    }
-
-    /// Full SHA-256 identity of a native canonical path.
-    /// Windows paths use little-endian UTF-16; Unix paths retain their raw bytes.
-    fn project_key(canonical: &Path) -> String {
-        let mut digest = Sha256::new();
-        #[cfg(unix)]
-        digest.update(canonical.as_os_str().as_bytes());
-        #[cfg(windows)]
-        for unit in canonical.as_os_str().encode_wide() {
-            digest.update(unit.to_le_bytes());
-        }
-        base16ct::lower::encode_string(&digest.finalize())
     }
 
     /// The folder of the project, where the record is.
     #[must_use]
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    /// The project whose daemon publishes here.
+    #[must_use]
+    pub const fn project(&self) -> &ProjectKey {
+        &self.project
     }
 
     /// Socket directory, without the complete project key of the record path.
@@ -143,8 +126,21 @@ impl EndpointDirectory {
         platform::prepare_directory(&self.path, self.private_root())
     }
 
-    /// Reads the record after verifying the folders above it and, on Windows, the record itself.
+    /// Reads the record of the project after verifying the folders above it and, on Windows, the record itself.
+    ///
+    /// A record that names another project is refused: it gives the address of another daemon.
     pub(crate) fn read_record(&self) -> Result<super::EndpointRecord, TransportError> {
+        let record = self.read_verified_record()?;
+        if record.project() == &self.project {
+            Ok(record)
+        } else {
+            Err(TransportError::RecordOfAnotherProject {
+                path: super::EndpointRecord::path_in(&self.path),
+            })
+        }
+    }
+
+    fn read_verified_record(&self) -> Result<super::EndpointRecord, TransportError> {
         let no_daemon = || TransportError::NoDaemon {
             path: super::EndpointRecord::path_in(&self.path),
         };
@@ -201,33 +197,6 @@ mod tests {
 
         assert_eq!(key.len(), 64);
         assert!(key.bytes().all(|byte| byte.is_ascii_hexdigit()));
-    }
-
-    #[test]
-    fn lossy_equal_native_paths_keep_distinct_project_identities() {
-        use std::ffi::OsString;
-        use std::path::Path;
-
-        #[cfg(unix)]
-        use std::os::unix::ffi::OsStringExt;
-        #[cfg(windows)]
-        use std::os::windows::ffi::OsStringExt;
-
-        #[cfg(unix)]
-        let (first, second) = (
-            OsString::from_vec(vec![b'x', 0xFF]),
-            OsString::from_vec(vec![b'x', 0xFE]),
-        );
-        #[cfg(windows)]
-        let (first, second) = (
-            OsString::from_wide(&[0x0078, 0xD800]),
-            OsString::from_wide(&[0x0078, 0xD801]),
-        );
-        assert_eq!(first.to_string_lossy(), second.to_string_lossy());
-        assert_ne!(
-            EndpointDirectory::project_key(Path::new(&first)),
-            EndpointDirectory::project_key(Path::new(&second))
-        );
     }
 
     #[test]

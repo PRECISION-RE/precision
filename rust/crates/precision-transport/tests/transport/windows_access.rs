@@ -17,13 +17,13 @@ use std::process::{Command, Stdio};
 use tokio::io::{AsyncBufReadExt, BufReader};
 
 use precision_transport::{
-    AccountId, DaemonEndpoint, EndpointClient, EndpointDirectory, EndpointName, EndpointRecord,
+    AccountId, DaemonEndpoint, EndpointClient, EndpointDirectory, EndpointRecord,
 };
 
 use crate::constants::{ADMINISTRATORS, BROAD_GROUPS, GIVE_UP_AFTER, LOCAL_SYSTEM};
 use crate::support::{
     JOURNAL_SEQUENCE, RunningDaemon, endpoint_in, endpoint_transport, journal_sequence,
-    record_folder,
+    record_folder, record_of,
 };
 
 /// Start console probes without creating a visible console window.
@@ -741,12 +741,10 @@ async fn elevated_daemon_stays_reachable_by_a_medium_integrity_client() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_stranger_on_the_pipe_cannot_act_as_the_client_that_reaches_it() {
     let directory = tempfile::tempdir().unwrap();
-    let record = EndpointRecord::new(
-        EndpointName::generate().unwrap(),
+    let record = record_of(
+        &endpoint_in(directory.path()),
         AccountId::current().unwrap(),
-        1,
-    )
-    .unwrap();
+    );
     record.publish(&record_folder(directory.path())).unwrap();
     let mut stranger = tokio::process::Command::new("powershell.exe")
         .creation_flags(CREATE_NO_WINDOW)

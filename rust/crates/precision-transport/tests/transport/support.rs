@@ -13,7 +13,8 @@ use precision_contract::precision::project::v1::{
 };
 use precision_resource_bounds::ResourceBounds;
 use precision_transport::{
-    DaemonEndpoint, EndpointClient, EndpointDirectory, LocalTransport, PeerIdentity,
+    AccountId, DaemonEndpoint, EndpointClient, EndpointDirectory, EndpointName, EndpointRecord,
+    LocalTransport, PeerIdentity,
 };
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
@@ -44,6 +45,17 @@ pub(crate) fn record_folder(folder: &Path) -> PathBuf {
     let directory = endpoint_in(folder);
     directory.prepare().unwrap();
     directory.path().to_path_buf()
+}
+
+/// A record of a fresh endpoint of the project of `directory`, published by nobody yet.
+pub(crate) fn record_of(directory: &EndpointDirectory, account: AccountId) -> EndpointRecord {
+    EndpointRecord::new(
+        EndpointName::generate().unwrap(),
+        account,
+        1,
+        directory.project().clone(),
+    )
+    .unwrap()
 }
 
 /// Journal sequence the status handler answers.

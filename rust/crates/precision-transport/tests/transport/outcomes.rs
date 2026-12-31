@@ -1,10 +1,10 @@
 //! The three outcomes a client meets when the project is held by another process are distinct typed errors.
 
 use precision_transport::{
-    AccountId, EndpointClient, EndpointDirectory, EndpointName, EndpointRecord, TransportError,
+    AccountId, EndpointClient, EndpointDirectory, EndpointRecord, TransportError,
 };
 
-use crate::support::{endpoint_in, record_folder};
+use crate::support::{endpoint_in, record_folder, record_of};
 
 /// An account other than the one the tests run as.
 const OTHER_ACCOUNT: &str = "S-1-5-21-1-2-3-4242";
@@ -26,14 +26,10 @@ async fn no_published_endpoint_means_no_daemon() {
 #[tokio::test]
 async fn a_daemon_of_another_account_is_a_lock_held_by_another_account() {
     let directory = crate::support::private_directory();
-    EndpointRecord::new(
-        EndpointName::generate().unwrap(),
-        AccountId::parse(OTHER_ACCOUNT).unwrap(),
-        1,
-    )
-    .unwrap()
-    .publish(&record_folder(directory.path()))
-    .unwrap();
+    let other = AccountId::parse(OTHER_ACCOUNT).unwrap();
+    record_of(&endpoint_in(directory.path()), other)
+        .publish(&record_folder(directory.path()))
+        .unwrap();
 
     let error = EndpointClient::connect(&endpoint_in(directory.path()))
         .await
@@ -48,12 +44,10 @@ async fn a_daemon_of_another_account_is_a_lock_held_by_another_account() {
 #[tokio::test]
 async fn a_published_endpoint_nobody_answers_at_is_unreachable() {
     let directory = crate::support::private_directory();
-    EndpointRecord::new(
-        EndpointName::generate().unwrap(),
+    record_of(
+        &endpoint_in(directory.path()),
         AccountId::current().unwrap(),
-        1,
     )
-    .unwrap()
     .publish(&record_folder(directory.path()))
     .unwrap();
 
@@ -72,15 +66,10 @@ async fn a_record_planted_in_the_project_tree_is_never_read() {
     let project = tempfile::tempdir().unwrap();
     let planted = project.path().join(".precision").join("endpoint");
     std::fs::create_dir_all(&planted).unwrap();
-    EndpointRecord::new(
-        EndpointName::generate().unwrap(),
-        AccountId::current().unwrap(),
-        1,
-    )
-    .unwrap()
-    .publish(&planted)
-    .unwrap();
     let directory = EndpointDirectory::of_project(project.path()).unwrap();
+    record_of(&directory, AccountId::current().unwrap())
+        .publish(&planted)
+        .unwrap();
 
     let error = EndpointClient::connect(&directory).await.unwrap_err();
 
@@ -96,12 +85,10 @@ async fn a_record_that_names_a_place_outside_the_endpoint_directory_is_refused()
     let directory = crate::support::private_directory();
     let folder = record_folder(directory.path());
     // The content is replaced in a record that was published, which keeps the access list of a record.
-    EndpointRecord::new(
-        EndpointName::generate().unwrap(),
+    record_of(
+        &endpoint_in(directory.path()),
         AccountId::current().unwrap(),
-        1,
     )
-    .unwrap()
     .publish(&folder)
     .unwrap();
     std::fs::write(
@@ -131,14 +118,9 @@ async fn a_record_in_a_directory_others_can_enter_is_not_read() {
 
     let chosen = crate::support::private_directory();
     let of_project = record_folder(chosen.path());
-    EndpointRecord::new(
-        EndpointName::generate().unwrap(),
-        AccountId::current().unwrap(),
-        1,
-    )
-    .unwrap()
-    .publish(&of_project)
-    .unwrap();
+    record_of(&endpoint_in(chosen.path()), AccountId::current().unwrap())
+        .publish(&of_project)
+        .unwrap();
 
     for entered in [chosen.path(), of_project.as_path()] {
         let opened = std::fs::Permissions::from_mode(0o755);

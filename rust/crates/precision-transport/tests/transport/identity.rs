@@ -62,6 +62,7 @@ async fn an_endpoint_that_does_not_know_the_nonce_of_the_record_is_not_trusted()
         published.name().clone(),
         published.account().clone(),
         published.process(),
+        published.project().clone(),
     )
     .unwrap();
     assert_ne!(forged, published);

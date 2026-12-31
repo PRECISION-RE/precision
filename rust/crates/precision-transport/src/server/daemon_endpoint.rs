@@ -68,7 +68,12 @@ impl DaemonEndpoint {
         let listener = platform::listener_options(local, &account)?
             .create_tokio()
             .map_err(bind_error)?;
-        let record = EndpointRecord::new(name.clone(), account, std::process::id())?;
+        let record = EndpointRecord::new(
+            name.clone(),
+            account,
+            std::process::id(),
+            directory.project().clone(),
+        )?;
         #[cfg(windows)]
         let record_guard = record.publish_guarded(directory)?;
         #[cfg(not(windows))]

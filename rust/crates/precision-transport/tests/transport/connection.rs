@@ -6,15 +6,14 @@ use connectrpc::ConnectError;
 use precision_contract::precision::project::v1::{GetStatusRequest, ProjectServiceClient};
 use precision_transport::constants::IDENTITY_PATH;
 use precision_transport::{
-    AccountId, EndpointClient, EndpointName, EndpointRecord, ExchangeError, LocalTransport,
-    TransportError,
+    AccountId, EndpointClient, EndpointRecord, ExchangeError, LocalTransport, TransportError,
 };
 
 use crate::constants::{GIVE_UP_AFTER, RESTARTED_SEQUENCE, SECOND_COPY_WAIT};
 use crate::scripted_peer::{Script, ScriptedPeer};
 use crate::support::{
     JOURNAL_SEQUENCE, RunningDaemon, config, endpoint_in, endpoint_transport, journal_sequence,
-    record_folder,
+    record_folder, record_of,
 };
 
 /// The status over `transport`, as the answer or the failure the client gets.
@@ -38,12 +37,7 @@ fn fate(error: &ConnectError) -> &ExchangeError {
 
 /// A record for a fresh name, published in `directory` with nothing listening yet.
 fn publish_record(directory: &Path) -> EndpointRecord {
-    let record = EndpointRecord::new(
-        EndpointName::generate().unwrap(),
-        AccountId::current().unwrap(),
-        1,
-    )
-    .unwrap();
+    let record = record_of(&endpoint_in(directory), AccountId::current().unwrap());
     record.publish(&record_folder(directory)).unwrap();
     record
 }

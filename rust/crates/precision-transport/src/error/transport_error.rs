@@ -173,6 +173,18 @@ pub enum TransportError {
         #[source]
         source: serde_json::Error,
     },
+    /// The record names no project, so it cannot be told whose daemon it leads to.
+    #[error("the endpoint record {} names no project: an older build of precision wrote it", path.display())]
+    RecordOfAnOlderBuild {
+        /// The file.
+        path: PathBuf,
+    },
+    /// The record leads to the daemon of another project.
+    #[error("the endpoint record {} is the one of another project", path.display())]
+    RecordOfAnotherProject {
+        /// The file.
+        path: PathBuf,
+    },
     /// The endpoint nonce has a different encoded length from the protocol's nonce.
     #[error("the nonce in {} has {actual} bytes; expected {expected}", path.display())]
     RecordNonceLengthMismatch {
