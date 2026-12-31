@@ -2,10 +2,10 @@ use std::ops::ControlFlow;
 
 use clap::{ArgMatches, Args, Command, FromArgMatches};
 use precision_binary_model::InputIdentity;
-use precision_project::{OpenAuthority, ProjectError};
+use precision_project::{OpenAuthority, OpenOutcome, Project, ProjectError};
 
 use crate::arguments::{GlobalArguments, Mode};
-use crate::composition::{DirectSession, Opening};
+use crate::composition::{AppStore, AppVersionControl, DirectSession, report_opening_refusals};
 use crate::constants::DISCARD_REPORT_COMMAND;
 use crate::error::ApplicationError;
 use crate::output;
@@ -29,6 +29,7 @@ impl DiscardReportCommand {
     }
 
     /// The command deliberately has no remote invocation.
+    /// It opens the project alone, without the analysis: a store this build refuses is told with its own remedy.
     pub(crate) fn run(
         globals: &GlobalArguments,
         matches: &ArgMatches,
@@ -40,14 +41,40 @@ impl DiscardReportCommand {
             return Err(ApplicationError::ReportNeedsDirectAccess);
         }
         let args = Self::from_arg_matches(matches).map_err(ApplicationError::Arguments)?;
-        let ControlFlow::Continue(opening) = DirectSession::open(globals)? else {
+        let ControlFlow::Continue((connector, options, authority)) =
+            DirectSession::open_parts(globals)?
+        else {
             return Ok(ControlFlow::Break(()));
         };
-        let Opening::Session(session) = opening else {
-            return Err(ApplicationError::ReportNeedsDirectAccess);
+        let memory = authority.memory();
+        let attempt = Project::<AppStore, AppVersionControl>::open_with_checkpoint(
+            &globals.project,
+            connector,
+            options,
+            &memory,
+            &authority.opening_checkpoint(),
+        );
+        if OpenAuthority::entry()?.is_break() {
+            return Ok(ControlFlow::Break(()));
+        }
+        let project = match attempt {
+            Ok(ControlFlow::Continue(OpenOutcome::Opened { project, report })) => {
+                report_opening_refusals(&report);
+                project
+            }
+            Ok(ControlFlow::Continue(OpenOutcome::AlreadyOpen)) => {
+                return Err(ApplicationError::ReportNeedsDirectAccess);
+            }
+            Ok(ControlFlow::Break(())) => return Ok(ControlFlow::Break(())),
+            Err(ProjectError::NotAProject { .. }) => {
+                return Err(ApplicationError::NotAProject {
+                    path: globals.project.clone(),
+                });
+            }
+            Err(error) => return Err(error.into()),
         };
-        let journal = session.operations().project().journal();
-        match journal
+        match project
+            .journal()
             .discard_cached_result(args.publication, args.content)
             .map_err(ProjectError::Journal)?
         {

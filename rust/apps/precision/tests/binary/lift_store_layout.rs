@@ -1,5 +1,6 @@
 //! The lift of the store layout as the operator meets it: the refusal names its remedy, and the command lifts it.
 
+use precision_binary_model::InputIdentity;
 use precision_store::{Store, StoreWriter, TableName};
 use precision_store_redb::RedbStore;
 
@@ -38,6 +39,30 @@ fn a_refused_project_names_the_lift_and_the_lift_makes_it_open_again() {
 
     let status = project.run(&["status"]);
     assert!(status.status.success(), "{}", stderr(&status));
+}
+
+/// A command that opens the store itself tells a refused layout as the others do, not a daemon that is not there.
+#[test]
+fn discard_report_on_a_refused_project_names_the_layout_and_the_lift() {
+    let project = BinaryProject::new();
+    refuse(&project);
+    let identity = InputIdentity::of_content(b"no report").to_string();
+
+    let refused = project.run(&[
+        "discard-report",
+        "--publication",
+        &identity,
+        "--content",
+        &identity,
+    ]);
+
+    assert!(!refused.status.success());
+    let message = stderr(&refused);
+    assert!(message.contains("refused unchanged"), "{message}");
+    assert!(message.contains("precision lift-store-layout"), "{message}");
+    assert!(!message.contains("daemon"), "{message}");
+    let lifted = project.run(&["lift-store-layout"]);
+    assert!(lifted.status.success(), "{}", stderr(&lifted));
 }
 
 /// Runs `status` until it succeeds, for the moment between a lift and the opening of the project over the store.
