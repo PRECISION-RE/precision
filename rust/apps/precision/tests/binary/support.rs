@@ -130,6 +130,7 @@ impl BinaryProject {
     }
 
     /// The folder the commands of this project are told to publish and read addresses in.
+    #[cfg(feature = "mcp")]
     pub(crate) fn endpoint_folder(&self) -> &Path {
         self.endpoints.path()
     }
@@ -342,6 +343,7 @@ impl DaemonProcess {
     }
 
     /// Starts the daemon like [`Self::start`] from `working_directory`.
+    #[cfg(feature = "mcp")]
     pub(crate) fn start_from(
         project: &BinaryProject,
         working_directory: &Path,
