@@ -10,10 +10,11 @@ use precision_project::ProjectError;
 use precision_project_format::FileChangeRefusal;
 
 use super::constants::{
-    ENTRY_NOT_OWNED_REMEDY, FILE_DENIED_REMEDY, HELD_OPEN_REMEDY, INPUT_IN_USE_REMEDY,
-    INTERNAL_ERROR_MESSAGE, NO_FUNCTION_REMEDY, NOT_MATERIALIZED_REMEDY, NOTHING_OWNED_REMEDY,
-    PENDING_ENTRY_REMEDY, READ_ONLY_REMEDY, REPORT_DAMAGED_REMEDY, REPORT_MISSING_REMEDY,
-    REVERT_CONFLICT_REMEDY, REVERT_NOT_OWNED_REMEDY, RIGHTS_NOT_CARRIED_REMEDY, UNWRITTEN_REMEDY,
+    DIVERGENCE_REMEDY, ENTRY_NOT_OWNED_REMEDY, FILE_DENIED_REMEDY, HELD_OPEN_REMEDY,
+    INPUT_IN_USE_REMEDY, INTERNAL_ERROR_MESSAGE, NO_FUNCTION_REMEDY, NOT_MATERIALIZED_REMEDY,
+    NOTHING_OWNED_REMEDY, PENDING_ENTRY_REMEDY, READ_ONLY_REMEDY, REOPEN_REMEDY,
+    REPORT_DAMAGED_REMEDY, REPORT_MISSING_REMEDY, REVERT_CONFLICT_REMEDY, REVERT_NOT_OWNED_REMEDY,
+    RIGHTS_NOT_CARRIED_REMEDY, UNCONFIRMED_REMEDY, UNWRITTEN_REMEDY,
 };
 use super::error_diagnostic::ErrorDiagnostic;
 use super::refusal_detail::{with_remedies, with_remedy};
@@ -52,17 +53,28 @@ impl ErrorCodes {
                 Some(NOTHING_OWNED_REMEDY)
             }
             _ if Self::damaged_report(&error).is_some() => Some(REPORT_DAMAGED_REMEDY),
-            _ if matches!(code, ErrorCode::FailedPrecondition | ErrorCode::Aborted) => {
+            _ if matches!(
+                code,
+                ErrorCode::FailedPrecondition | ErrorCode::Aborted | ErrorCode::Unknown
+            ) =>
+            {
                 Self::journal_remedy(&error)
             }
             _ => None,
         };
-        let file = Self::file_remedy(&error);
+        let remedies: Vec<&'static str> = [
+            remedy,
+            Self::divergence_remedy(&error),
+            Self::file_remedy(&error),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
         let refusal = ConnectError::new(code, Self::public_message(&error)).with_source(error);
-        match (remedy, file) {
-            (Some(command), Some(action)) => with_remedies(refusal, &[command, action]),
-            (Some(action), None) | (None, Some(action)) => with_remedy(refusal, action),
-            (None, None) => refusal,
+        match remedies.as_slice() {
+            [] => refusal,
+            &[action] => with_remedy(refusal, action),
+            actions => with_remedies(refusal, actions),
         }
     }
 
@@ -73,7 +85,10 @@ impl ErrorCodes {
 
     /// Public diagnostic stream with full private logging for internal failures.
     pub(crate) fn public_diagnostic(error: &OperationError) -> ErrorDiagnostic<'_> {
-        if Self::code(error) == ErrorCode::Internal {
+        // A store that must be reopened is told to the caller, and stays in the local log with its whole cause.
+        if Self::code(error) == ErrorCode::Internal
+            || Self::journal_errors(error).any(JournalError::requires_store_reopen)
+        {
             tracing::error!(
                 cause = %ErrorDiagnostic::Chain(error),
                 error = ?error,
@@ -224,15 +239,32 @@ impl ErrorCodes {
 
     /// Give the outcome of the outer command before advice about the file that stopped it.
     fn journal_remedy(error: &(dyn Error + 'static)) -> Option<&'static str> {
+        Self::journal_errors(error).find_map(|journal| match journal {
+            JournalError::Unwritten { .. } => Some(UNWRITTEN_REMEDY),
+            JournalError::PendingEntry { .. } => Some(PENDING_ENTRY_REMEDY),
+            JournalError::NotMaterialized { .. } | JournalError::StillPending { .. } => {
+                Some(NOT_MATERIALIZED_REMEDY)
+            }
+            JournalError::RevertConflict { .. } => Some(REVERT_CONFLICT_REMEDY),
+            JournalError::Unconfirmed { .. } => Some(UNCONFIRMED_REMEDY),
+            store if store.requires_store_reopen() => Some(REOPEN_REMEDY),
+            _ => None,
+        })
+    }
+
+    /// The failures of the journal in the chain of causes of `error`, the outermost first.
+    fn journal_errors<'error>(
+        error: &'error (dyn Error + 'static),
+    ) -> impl Iterator<Item = &'error JournalError> {
         std::iter::successors(Some(error), |&cause| cause.source())
             .filter_map(|cause| cause.downcast_ref::<JournalError>())
-            .find_map(|journal| match journal {
-                JournalError::Unwritten { .. } => Some(UNWRITTEN_REMEDY),
-                JournalError::PendingEntry { .. } => Some(PENDING_ENTRY_REMEDY),
-                JournalError::NotMaterialized { .. } => Some(NOT_MATERIALIZED_REMEDY),
-                JournalError::RevertConflict { .. } => Some(REVERT_CONFLICT_REMEDY),
-                _ => None,
-            })
+    }
+
+    /// The command that ends an entry which another program's change holds up.
+    fn divergence_remedy(error: &(dyn Error + 'static)) -> Option<&'static str> {
+        Self::journal_errors(error)
+            .any(|journal| matches!(journal, JournalError::Recovery(_)))
+            .then_some(DIVERGENCE_REMEDY)
     }
 
     /// The public refusal names the file. The advice has no part taken from its path.
@@ -426,7 +458,25 @@ impl ErrorCodes {
         }
     }
 
+    /// The code of a write that the store did not confirm, `None` for any other failure.
+    fn unconfirmed_write_code(error: &JournalError) -> Option<ErrorCode> {
+        match error {
+            // The entry may be durable: the caller learns that the outcome is not known.
+            JournalError::CommitUncertain { .. } if error.requires_store_reopen() => {
+                Some(ErrorCode::Unknown)
+            }
+            JournalError::Unconfirmed { .. }
+            | JournalError::Store(precision_store::StoreError::ReopenRequired) => {
+                Some(ErrorCode::FailedPrecondition)
+            }
+            _ => None,
+        }
+    }
+
     fn journal_code(error: &JournalError) -> ErrorCode {
+        if let Some(code) = Self::unconfirmed_write_code(error) {
+            return code;
+        }
         match error {
             JournalError::Cache(precision_journal::CacheError::Bound(_)) => {
                 ErrorCode::ResourceExhausted
@@ -507,7 +557,9 @@ impl ErrorCodes {
             )
             | JournalError::Unwritten { .. }
             | JournalError::PendingEntry { .. }
+            | JournalError::StillPending { .. }
             | JournalError::NotMaterialized { .. }
+            | JournalError::Unreplaceable { .. }
             | JournalError::Recovery(_)
             | JournalError::NoDivergence
             | JournalError::MissingReviewedManifest
@@ -1331,5 +1383,91 @@ mod code_capacity_tests {
         }
         assert_eq!(ErrorCodes::maximum_code_bytes(), longest);
         assert_eq!(longest, 19);
+    }
+
+    /// The remedy the first detail of `response` carries.
+    fn remedy_of(response: &connectrpc::ConnectError) -> String {
+        use base64::Engine as _;
+        use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD};
+        use buffa::Message as _;
+        use precision_contract::precision::operation::v1::RefusalRemedy;
+
+        let value = response.details[0].value.as_deref().unwrap();
+        let bytes = STANDARD_NO_PAD
+            .decode(value)
+            .or_else(|_| STANDARD.decode(value))
+            .unwrap();
+        RefusalRemedy::decode_from_slice(&bytes).unwrap().remedy
+    }
+
+    fn lost_backend() -> precision_store::CommitError {
+        precision_store::CommitError::new(precision_store::BackendError::new(
+            std::io::Error::other("gone"),
+        ))
+    }
+
+    #[test]
+    fn a_commit_that_may_be_durable_is_told_to_the_caller_with_what_to_do() {
+        let cases = [
+            (
+                JournalError::CommitUncertain {
+                    sequence: Some(precision_journal::Sequence::new(1)),
+                    source: lost_backend(),
+                },
+                ErrorCode::Unknown,
+                "outcome is unknown",
+            ),
+            (
+                JournalError::Store(precision_store::StoreError::ReopenRequired),
+                ErrorCode::FailedPrecondition,
+                "",
+            ),
+        ];
+        for (error, code, statement) in cases {
+            let failure = OperationError::from(precision_project::ProjectError::Journal(error));
+
+            let response = ErrorCodes::of(failure);
+
+            assert_eq!(response.code, code);
+            let message = response.message.as_deref().unwrap();
+            assert_ne!(message, "internal server error");
+            assert!(message.contains(statement), "{message}");
+            let remedy = remedy_of(&response);
+            assert!(remedy.contains("Reopen the project"), "{remedy}");
+        }
+    }
+
+    #[test]
+    fn a_file_another_program_changed_names_the_command_that_ends_the_pending_entry() {
+        let diverged = || {
+            Box::new(JournalError::from(
+                precision_journal::RecoveryConflict::BaseMoved {
+                    sequence: precision_journal::Sequence::new(1),
+                    recorded: None,
+                    current: None,
+                },
+            ))
+        };
+        for error in [
+            JournalError::Unwritten {
+                sequence: precision_journal::Sequence::new(1),
+                source: diverged().into(),
+            },
+            JournalError::PendingEntry {
+                sequence: precision_journal::Sequence::new(1),
+                source: diverged().into(),
+            },
+        ] {
+            let failure = OperationError::from(precision_project::ProjectError::Journal(error));
+
+            let response = ErrorCodes::of(failure);
+
+            assert_eq!(response.code, ErrorCode::FailedPrecondition);
+            let remedy = remedy_of(&response);
+            for part in ["close the daemon", "precision recover-files"] {
+                assert!(remedy.contains(part), "{part}: {remedy}");
+            }
+            assert!(!remedy.contains("next change writes"), "{remedy}");
+        }
     }
 }

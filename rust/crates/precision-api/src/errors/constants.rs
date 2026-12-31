@@ -46,12 +46,24 @@ pub(super) const INVALID_REQUEST_REMEDY: &str =
     "check the input fields against the operation schema and correct the reported violations";
 
 /// Advice about a durable command, whether or not a later command was attempted.
-pub(super) const UNWRITTEN_REMEDY: &str =
-    "This command is recorded. Do not repeat it. The next change writes the pending entry first.";
+pub(super) const UNWRITTEN_REMEDY: &str = "This command is recorded. Do not repeat it. An open session writes it once \
+what stops it is lifted; without one, the next command on the project writes it first.";
 pub(super) const PENDING_ENTRY_REMEDY: &str =
     "This command was not recorded. Resolve the earlier file change before submitting it again.";
-pub(super) const NOT_MATERIALIZED_REMEDY: &str =
-    "The next change writes the pending entry first. Check the project status before continuing.";
+pub(super) const NOT_MATERIALIZED_REMEDY: &str = "An open session writes it once what stops it is lifted; without one, the next command on the project writes it \
+first.";
+
+/// What ends a pending entry whose files or revision another program changed: a person chooses.
+pub(super) const DIVERGENCE_REMEDY: &str = "A person ends this: close the daemon or the session that holds the \
+project, then run precision recover-files to compare both versions and choose one.";
+
+/// What a caller does when the store did not confirm an entry whose files are written.
+pub(super) const UNCONFIRMED_REMEDY: &str =
+    "Do not repeat the command. Reopen the project and check its status.";
+
+/// What a caller does when the store must be opened again before it takes another write.
+pub(super) const REOPEN_REMEDY: &str =
+    "Reopen the project and check its status before giving the command again.";
 
 /// Advice about the file itself, independent of whether the journal recorded a command.
 pub(super) const HELD_OPEN_REMEDY: &str = "Close the program that holds the file open.";
