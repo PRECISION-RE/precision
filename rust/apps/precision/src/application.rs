@@ -23,7 +23,7 @@ use crate::constants::{
 };
 use crate::error::ApplicationError;
 use crate::logging::Logging;
-use crate::output;
+use crate::output::{self, Report};
 
 /// The binary: it reads its command line, runs the command and turns the outcome into an exit status.
 #[derive(Debug, Clone, Copy)]
@@ -122,13 +122,26 @@ impl Application {
     }
 
     /// The message of `error` with the chain of its causes, one per line.
-    pub(crate) fn describe(error: &ApplicationError) -> String {
+    pub(crate) fn describe(error: &ApplicationError) -> Report {
         let mut lines = vec![format!("error: {error}")];
-        lines.extend(
-            successors(error.source(), |cause| (*cause).source())
-                .map(|cause| format!("  caused by: {cause}")),
-        );
-        lines.extend(error.remedy().map(|remedy| format!("  remedy: {remedy}")));
-        lines.join("\n")
+        for cause in successors(error.source(), |cause| (*cause).source()) {
+            let text = cause.to_string();
+            // The reader of a configuration and that of a command line draw their answer on several lines, and
+            // quote what the user wrote himself; every other cause stays on one line.
+            if cause.is::<toml::de::Error>() || cause.is::<clap::Error>() {
+                let mut drawn = text.trim_end().split('\n');
+                lines.extend(drawn.next().map(|line| format!("  caused by: {line}")));
+                lines.extend(drawn.map(|line| format!("    {line}")));
+            } else {
+                lines.push(format!("  caused by: {text}"));
+            }
+        }
+        if let Some(remedy) = error.remedy() {
+            // A remedy of several steps gives each one its line.
+            let mut steps = remedy.split('\n');
+            lines.extend(steps.next().map(|step| format!("  remedy: {step}")));
+            lines.extend(steps.map(|step| format!("    {step}")));
+        }
+        Report::new(lines)
     }
 }

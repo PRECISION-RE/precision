@@ -2,6 +2,15 @@
 
 use std::time::Duration;
 
+/// Characters a line of standard error keeps from its start when it is longer than it may be.
+pub(crate) const MESSAGE_HEAD_CHARACTERS: usize = 3072;
+
+/// Characters such a line keeps from its end, where a sentence says what became of what it names.
+pub(crate) const MESSAGE_TAIL_CHARACTERS: usize = 1024;
+
+/// Refused files of a project that one opening names, before it only counts them.
+pub(crate) const REFUSALS_NAMED: usize = 32;
+
 /// Name of the binary, as the startup line states it.
 pub(crate) const BINARY_NAME: &str = "precision";
 

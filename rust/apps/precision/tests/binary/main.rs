@@ -51,6 +51,8 @@ mod project_sharing;
 #[cfg(test)]
 mod provenance;
 #[cfg(test)]
+mod received_project;
+#[cfg(test)]
 #[cfg(feature = "fault-injection")]
 mod recovery;
 #[cfg(test)]

@@ -54,6 +54,7 @@ precision-store-redb.workspace = true
 precision-transport.workspace = true
 precision-version-control.workspace = true
 precision-version-control-gix.workspace = true
+precision-visible-text.workspace = true
 rmcp = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true

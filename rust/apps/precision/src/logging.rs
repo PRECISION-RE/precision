@@ -2,6 +2,7 @@ use tracing_subscriber::fmt;
 
 use crate::configuration::LogLevel;
 use crate::error::ApplicationError;
+use crate::output::Diagnostics;
 
 /// Library events written to standard error at the configured level.
 ///
@@ -18,7 +19,7 @@ impl Logging {
     pub(crate) fn install(level: LogLevel) -> Result<(), ApplicationError> {
         let subscriber = fmt()
             .with_max_level(level.filter())
-            .with_writer(std::io::stderr)
+            .with_writer(|| Diagnostics)
             .with_ansi(false)
             .finish();
         tracing::subscriber::set_global_default(subscriber).map_err(ApplicationError::Logging)

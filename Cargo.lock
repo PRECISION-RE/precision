@@ -3209,6 +3209,7 @@ dependencies = [
  "precision-transport",
  "precision-version-control",
  "precision-version-control-gix",
+ "precision-visible-text",
  "precision-wire-model",
  "rmcp",
  "serde",

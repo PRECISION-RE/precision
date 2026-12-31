@@ -3,6 +3,7 @@ use std::error::Error;
 use precision_project::{MergeDriverOutcome, OpenReport};
 use precision_version_control::MergeDriverRegistration;
 
+use crate::constants::REFUSALS_NAMED;
 use crate::output;
 
 /// Reports the recoverable refusals of a project file and the state of the merge driver on the diagnostic channel.
@@ -29,15 +30,28 @@ pub(crate) fn report_opening_refusals(report: &OpenReport) {
         ))
         | None => {}
     }
-    for refused in report.rejected() {
+    // A project from somewhere else chooses how many files it holds, so only so many are named.
+    for refused in report.rejected().iter().take(REFUSALS_NAMED) {
         output::notice(&format!(
             "warning: project file {} was refused: {}",
             refused.path(),
             cause_chain(refused.reason())
         ));
     }
-    for issue in report.review_evidence_issues() {
+    tell_the_rest(report.rejected().len(), "project files were refused");
+    for issue in report.review_evidence_issues().iter().take(REFUSALS_NAMED) {
         output::notice(&format!("warning: {}", cause_chain(issue)));
+    }
+    tell_the_rest(
+        report.review_evidence_issues().len(),
+        "reviews lack their evidence",
+    );
+}
+
+/// How many of `count` refusals were not named.
+fn tell_the_rest(count: usize, what: &str) {
+    if let Some(rest) = count.checked_sub(REFUSALS_NAMED).filter(|rest| *rest > 0) {
+        output::notice(&format!("warning: {rest} more {what}"));
     }
 }
 
