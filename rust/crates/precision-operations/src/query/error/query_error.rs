@@ -5,12 +5,12 @@ use thiserror::Error;
 /// Why a focused query gives no answer.
 #[derive(Debug, Error)]
 pub enum QueryError {
-    /// The store holds no report for these parameters under the current facts.
+    /// The store holds no report of this build for these parameters under the current facts.
     #[error(
-        "no stored report of input {input} answers these parameters under the current facts: run analyze-static \
-         with the summary view (--view summary on the command line) and the same input, entry points, minimum \
-         string length and resource settings; a report stored earlier may have been evicted to keep the stored \
-         values within {bound} of {limit} bytes"
+        "this build of the program has no stored report of input {input} for these parameters under the current \
+         facts: run analyze-static with the summary view (--view summary on the command line) and the same input, \
+         entry points, minimum string length and resource settings; a report stored earlier may have been evicted \
+         to keep the stored values within {bound} of {limit} bytes"
     )]
     ReportMissing {
         /// Input the query names.
