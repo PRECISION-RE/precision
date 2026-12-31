@@ -19,6 +19,28 @@ analyze-static --view summary with the same input, entry points, minimum string 
 pub(super) const REPORT_MISSING_REMEDY: &str = "run analyze-static with the summary view and the same input, \
 entry points, minimum string length and resource settings, then ask again";
 
+/// What a person does with a link where a file of the project belongs.
+pub(super) const LINKED_REMEDY: &str =
+    "Delete the link itself, not what it leads to, then give the command again.";
+
+/// What a person does with a local state that came with the repository.
+/// The steps name paths, so the command line writes them where the project is.
+pub(super) const TRACKED_STATE_REMEDY: &str = "A person ends this: close the session that holds the project, \
+run precision status on it in a terminal and follow the steps it prints.";
+
+/// What a person does with a repository entry that leads nowhere.
+pub(super) const BROKEN_ENTRY_REMEDY: &str = "A person ends this: restore the repository the entry names, or set \
+aside the local state folder, whose tracking nothing shows any more, then the entry, and run precision init on the \
+project.";
+
+/// What a person does with a repository above the project that cannot be judged.
+pub(super) const ENCLOSING_REPOSITORY_REMEDY: &str = "A person ends this: move the project out of the repository \
+the message names, or make that repository readable.";
+
+/// What a person does with the repository of another account.
+pub(super) const FOREIGN_REPOSITORY_REMEDY: &str = "A person who trusts what is in it names the directory in \
+safe.directory of the global git configuration.";
+
 /// Where a caller looks when no function holds its address.
 pub(super) const NO_FUNCTION_REMEDY: &str = "disassemble-range shows the bytes at an address";
 

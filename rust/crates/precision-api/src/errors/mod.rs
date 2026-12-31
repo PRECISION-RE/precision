@@ -3,6 +3,7 @@ mod error_codes;
 mod error_diagnostic;
 mod native_response_measurement_error;
 mod query_page_error;
+mod received_refusal;
 mod refusal_detail;
 pub(crate) use error_diagnostic::ErrorDiagnostic;
 pub(crate) use native_response_measurement_error::NativeResponseMeasurementError;

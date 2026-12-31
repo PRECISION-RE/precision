@@ -17,6 +17,7 @@ use super::constants::{
     RIGHTS_NOT_CARRIED_REMEDY, UNCONFIRMED_REMEDY, UNWRITTEN_REMEDY,
 };
 use super::error_diagnostic::ErrorDiagnostic;
+use super::received_refusal;
 use super::refusal_detail::{with_remedies, with_remedy};
 
 /// The Connect error code of each typed outcome of the operations.
@@ -63,6 +64,7 @@ impl ErrorCodes {
             _ => None,
         };
         let remedies: Vec<&'static str> = [
+            received_refusal::of(&error).map(|(_, step)| step),
             remedy,
             Self::divergence_remedy(&error),
             Self::file_remedy(&error),
@@ -122,6 +124,9 @@ impl ErrorCodes {
     /// The Connect code of an operation error.
     #[must_use]
     pub fn code(error: &OperationError) -> ErrorCode {
+        if let Some((code, _)) = received_refusal::of(error) {
+            return code;
+        }
         if Self::file_remedy(error).is_some() || Self::damaged_report(error).is_some() {
             return ErrorCode::FailedPrecondition;
         }
