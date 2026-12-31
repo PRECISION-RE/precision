@@ -106,7 +106,7 @@ fn notice(claim: &str, facts: &str) -> Option<&'static str> {
             "Decision recorded. Only part of the asserted membership is currently effective."
         }
         Some(Standing::CLAIM_STANDING_OVERRULED) => {
-            "Decision recorded without effect. Higher-ranked evidence currently overrides the claim."
+            "Decision recorded without effect. Other evidence that outranks or contradicts it currently overrules the claim."
         }
         Some(Standing::CLAIM_STANDING_TIED) => {
             "Decision recorded. Equally ranked evidence leaves the fact unresolved."

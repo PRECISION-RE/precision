@@ -41,8 +41,9 @@ from the ones the server was started with. For a model, `undo` and `redo` revers
 its own: without `sequence` they take the latest one it may still reverse, which need not be the most recent \
 change of the project. The long operations run as tasks when the client declares \
 the tasks extension. A task ends cancelled only when its work changed nothing; one whose change was made before \
-it could stop ends completed, with its result. A decision receipt confirms recording. Check `precision/decisionNotice` in the result's \
-`_meta` for a limited or unknown effect. When it fits, a second text block gives the same notice. A text the product did not write arrives as an object with one member: `programText` \
+it could stop ends completed, with its result. A receipt confirms recording. `decide-fact`, `rename-function` and \
+`comment-address` also read the effect of their claim: `precision/decisionNotice` in the result's `_meta` reports a \
+limited or unknown effect. No other change gives a notice. When it fits, a second text block gives the same notice. A text the product did not write arrives as an object with one member: `programText` \
 holds text of the analysed program, `recordedText` a name, a comment or a reason that a user, an agent or a \
 producer recorded, and `mixedText` a message or a document that may quote them. The message of a refusal is such \
 a text: it says what was refused and can quote the program, a record or the request without showing where the quote \
