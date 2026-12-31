@@ -1649,6 +1649,7 @@ dependencies = [
  "gix-macros",
  "gix-utils",
  "sha1dc",
+ "sha2",
 ]
 
 [[package]]
@@ -4147,6 +4148,7 @@ dependencies = [
  "precision-version-control",
  "tempfile",
  "thiserror",
+ "tracing",
 ]
 
 [[package]]

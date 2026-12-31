@@ -3,9 +3,11 @@ use std::path::Path;
 use precision_attribution::AttributionRecord;
 use precision_journal::{Journal, StoreLayoutLift};
 use precision_store::{OpenError, Store};
+use precision_version_control::VersionControl;
 
 use super::OpenOptions;
 use crate::constants::{LOCAL_STATE_DIRECTORY, STORE_FILE_NAME};
+use crate::coordinator::refuse_tracked_state;
 use crate::error::ProjectError;
 
 /// Lifts the refusal of the store of the project at `root`, on the operator's explicit decision.
@@ -20,8 +22,9 @@ use crate::error::ProjectError;
 /// [`ProjectError::NotAProject`] when the directory holds no store, [`ProjectError::StoreHeld`] when another process
 /// holds it, and the lift refusals of the journal: an LLM-origin request, a store that is admitted as it is, a
 /// refusal the lift cannot remedy.
-pub fn lift_store_layout<S: Store>(
+pub fn lift_store_layout<S: Store, V: VersionControl>(
     root: &Path,
+    version_control: &V,
     options: &OpenOptions,
     who: &AttributionRecord,
 ) -> Result<StoreLayoutLift, ProjectError> {
@@ -31,6 +34,7 @@ pub fn lift_store_layout<S: Store>(
             path: root.to_path_buf(),
         });
     }
+    refuse_tracked_state(root, version_control)?;
     let store = S::open(&path).map_err(|error| match error {
         OpenError::AlreadyOpen => ProjectError::StoreHeld { path: path.clone() },
         other @ OpenError::Backend(_) => ProjectError::Open(other),

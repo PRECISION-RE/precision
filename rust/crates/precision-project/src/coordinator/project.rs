@@ -19,8 +19,8 @@ use precision_project_format::{
 use precision_store::{OpenError, Store};
 use precision_version_control::{Capability, RevisionId, VersionControl};
 
-use super::received::refuse_linked_tree;
-use crate::constants::{EXTERNAL_CLIENT, LOCAL_STATE_DIRECTORY, STORE_FILE_NAME};
+use super::received::{local_state, refuse_linked_tree};
+use crate::constants::{EXTERNAL_CLIENT, STORE_FILE_NAME};
 use crate::error::ProjectError;
 use crate::open::{
     MergeDriverOutcome, OpenAttempt, OpenOptions, OpenOutcome, OpenReport,
@@ -109,11 +109,7 @@ impl<S: Store, V: VersionControl> Project<S, V> {
             return Ok(ControlFlow::Break(()));
         }
         checked?;
-        let state = root.join(LOCAL_STATE_DIRECTORY);
-        std::fs::create_dir_all(&state).map_err(|source| ProjectError::Io {
-            path: state.clone(),
-            source,
-        })?;
+        let state = local_state(root, &version_control)?;
         match S::open(&state.join(STORE_FILE_NAME)) {
             Ok(store) => Self::accept_project_open(Self::prepare_open_on_with_checkpoint(
                 root,
@@ -213,11 +209,7 @@ impl<S: Store, V: VersionControl> Project<S, V> {
             return Ok(ControlFlow::Break(()));
         }
         checked?;
-        let state = root.join(LOCAL_STATE_DIRECTORY);
-        std::fs::create_dir_all(&state).map_err(|source| ProjectError::Io {
-            path: state.clone(),
-            source,
-        })?;
+        let state = local_state(root, &version_control)?;
         let store = match S::open(&state.join(STORE_FILE_NAME)) {
             Ok(store) => store,
             Err(OpenError::AlreadyOpen) => {

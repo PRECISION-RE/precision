@@ -101,3 +101,24 @@ fn a_linked_project_tree_is_refused_at_the_opening() {
     assert!(matches!(error, ProjectError::Linked(_)), "{error:?}");
     assert!(is_empty(neighbour.path()));
 }
+
+#[test]
+fn a_tracked_local_state_is_refused_at_the_opening_and_during_a_session() {
+    let workspace = Workspace::new();
+    let (project, _) = workspace.open();
+    project.refuse_received_state().unwrap();
+    fs::write(workspace.root().join(".precision/inputs.json"), "{}").unwrap();
+    workspace.git_output(&["add", "-f", ".precision/inputs.json"]);
+
+    let error = project.refuse_received_state().unwrap_err();
+    assert!(
+        matches!(error, ProjectError::LocalStateTracked { .. }),
+        "{error:?}"
+    );
+    drop(project);
+    let error = workspace.try_open(options()).unwrap_err();
+    assert!(
+        matches!(error, ProjectError::LocalStateTracked { .. }),
+        "{error:?}"
+    );
+}

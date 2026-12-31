@@ -9,7 +9,7 @@ use precision_store::{OpenError, Store};
 use precision_version_control::VersionControl;
 
 use super::Project;
-use super::received::refuse_linked_tree;
+use super::received::{refuse_linked_tree, refuse_tracked_state};
 use crate::constants::{LOCAL_STATE_DIRECTORY, STORE_FILE_NAME};
 use crate::{OpenAuthority, OpenOptions, ProjectError};
 
@@ -57,6 +57,7 @@ impl<S: Store, V: VersionControl> FileRecovery<S, V> {
                 path: root.to_owned(),
             });
         }
+        refuse_tracked_state(root, &version_control)?;
         refuse_linked_tree(root)?;
         let store = match S::open(&path) {
             Err(OpenError::AlreadyOpen) => return Err(ProjectError::StoreHeld { path }),

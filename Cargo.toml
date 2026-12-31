@@ -64,7 +64,7 @@ criterion = { version = "0.7.0", default-features = false, features = ["cargo_be
 futures-channel = "0.3.34"
 futures-util = { version = "0.3.34", default-features = false, features = ["std", "sink"] }
 getrandom = "0.4.3"
-gix = "0.91.0"
+gix = { version = "0.91.0", features = ["sha256"] }
 http = "1.5.0"
 http-body-util = "0.1.5"
 hyper = "1.12.0"

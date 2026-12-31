@@ -8,6 +8,7 @@
 )]
 
 use std::ops::ControlFlow;
+use std::path::Path;
 use std::sync::Arc;
 
 use precision_journal::{FamilyFaultSite, FamilyGeneration};
@@ -22,7 +23,7 @@ use precision_store_redb::RedbStore;
 use precision_version_control::{
     Capabilities, Capability, CheckpointRequest, CommitMetadata, CommitSummary,
     DisabledVersionControl, GitOperation, HistoricalProjectFile, MergeDriverRegistration,
-    ProjectTreeWalk, RevisionId, TreeStatus, VersionControl, VersionControlError,
+    ProjectTreeWalk, RevisionId, TrackedPath, TreeStatus, VersionControl, VersionControlError,
     WrittenCheckpoint,
 };
 
@@ -87,6 +88,10 @@ impl VersionControl for RecoveryDamage {
 
     fn status(&self) -> Result<TreeStatus, VersionControlError> {
         DisabledVersionControl.status()
+    }
+
+    fn tracked_below(&self, folder: &Path) -> Result<Vec<TrackedPath>, VersionControlError> {
+        DisabledVersionControl.tracked_below(folder)
     }
 
     fn operation_in_progress(&self) -> Result<Option<GitOperation>, VersionControlError> {

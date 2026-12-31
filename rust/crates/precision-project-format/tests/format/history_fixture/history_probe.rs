@@ -1,4 +1,5 @@
 use std::ops::ControlFlow;
+use std::path::Path;
 use std::sync::{
     Mutex,
     atomic::{AtomicUsize, Ordering},
@@ -8,7 +9,7 @@ use bon::Builder;
 use precision_version_control::{
     Capabilities, CheckpointRequest, CommitMetadata, CommitSummary, DisabledVersionControl,
     GitOperation, HistoricalProjectFile, MergeDriverRegistration, ProjectTreeWalk, RevisionId,
-    TreeStatus, VersionControl, VersionControlError, WrittenCheckpoint,
+    TrackedPath, TreeStatus, VersionControl, VersionControlError, WrittenCheckpoint,
 };
 
 #[derive(Debug, Builder)]
@@ -66,6 +67,10 @@ impl VersionControl for HistoryProbe<'_> {
     fn status(&self) -> Result<TreeStatus, VersionControlError> {
         DisabledVersionControl.status()
     }
+    fn tracked_below(&self, folder: &Path) -> Result<Vec<TrackedPath>, VersionControlError> {
+        DisabledVersionControl.tracked_below(folder)
+    }
+
     fn operation_in_progress(&self) -> Result<Option<GitOperation>, VersionControlError> {
         DisabledVersionControl.operation_in_progress()
     }

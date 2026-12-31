@@ -1,4 +1,5 @@
 use std::ops::ControlFlow;
+use std::path::Path;
 
 use crate::checkpoint::{CheckpointRequest, WrittenCheckpoint};
 use crate::engine::VersionControl;
@@ -6,7 +7,7 @@ use crate::error::VersionControlError;
 use crate::history::{CommitMetadata, CommitSummary, HistoricalProjectFile, ProjectTreeWalk};
 use crate::merge_driver::MergeDriverRegistration;
 use crate::revision::RevisionId;
-use crate::status::{GitOperation, TreeStatus};
+use crate::status::{GitOperation, TrackedPath, TreeStatus};
 use crate::support::{Capabilities, Capability};
 
 /// Version control turned off by the user: it declares no capability and has no history.
@@ -54,6 +55,10 @@ impl VersionControl for DisabledVersionControl {
 
     fn status(&self) -> Result<TreeStatus, VersionControlError> {
         Ok(TreeStatus::default())
+    }
+
+    fn tracked_below(&self, _folder: &Path) -> Result<Vec<TrackedPath>, VersionControlError> {
+        Ok(Vec::new())
     }
 
     fn operation_in_progress(&self) -> Result<Option<GitOperation>, VersionControlError> {

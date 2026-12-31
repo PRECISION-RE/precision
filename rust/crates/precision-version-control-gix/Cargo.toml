@@ -21,6 +21,7 @@ precision-cut-points = { workspace = true, optional = true }
 precision-no-follow.workspace = true
 precision-version-control.workspace = true
 thiserror.workspace = true
+tracing.workspace = true
 
 [dev-dependencies]
 precision-cut-points.workspace = true

@@ -65,7 +65,13 @@ fn a_refused_project_is_lifted_and_opens_again() {
         ),
         "{refused:?}"
     );
-    let lifted = lift_store_layout::<RedbStore>(workspace.root(), &options(), &human()).unwrap();
+    let lifted = lift_store_layout::<RedbStore, _>(
+        workspace.root(),
+        &workspace.connector(),
+        &options(),
+        &human(),
+    )
+    .unwrap();
     assert_eq!(lifted.ordinal, 1);
     let (project, report) = workspace.open();
     assert!(!report.created());
@@ -83,7 +89,13 @@ fn an_llm_origin_lift_is_refused_and_the_project_stays_refused() {
         .author(AuthorName::new("operator").unwrap())
         .llm(LlmParticipation::new(None, DecisionOrigin::Llm))
         .build();
-    let refused = lift_store_layout::<RedbStore>(workspace.root(), &options(), &who).unwrap_err();
+    let refused = lift_store_layout::<RedbStore, _>(
+        workspace.root(),
+        &workspace.connector(),
+        &options(),
+        &who,
+    )
+    .unwrap_err();
     assert!(
         matches!(
             refused,
@@ -100,8 +112,13 @@ fn an_llm_origin_lift_is_refused_and_the_project_stays_refused() {
 #[test]
 fn a_directory_without_a_store_is_not_a_project_and_creates_no_store() {
     let workspace = Workspace::new();
-    let refused =
-        lift_store_layout::<RedbStore>(workspace.root(), &options(), &human()).unwrap_err();
+    let refused = lift_store_layout::<RedbStore, _>(
+        workspace.root(),
+        &workspace.connector(),
+        &options(),
+        &human(),
+    )
+    .unwrap_err();
     assert!(
         matches!(refused, ProjectError::NotAProject { .. }),
         "{refused:?}"
@@ -113,8 +130,13 @@ fn a_directory_without_a_store_is_not_a_project_and_creates_no_store() {
 fn a_store_another_process_holds_is_not_lifted() {
     let workspace = Workspace::new();
     let (project, _) = workspace.open();
-    let refused =
-        lift_store_layout::<RedbStore>(workspace.root(), &options(), &human()).unwrap_err();
+    let refused = lift_store_layout::<RedbStore, _>(
+        workspace.root(),
+        &workspace.connector(),
+        &options(),
+        &human(),
+    )
+    .unwrap_err();
     assert!(
         matches!(refused, ProjectError::StoreHeld { .. }),
         "{refused:?}"

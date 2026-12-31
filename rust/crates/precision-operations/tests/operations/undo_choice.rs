@@ -2,6 +2,7 @@
 
 use std::fmt;
 use std::ops::ControlFlow;
+use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use precision_attribution::TrackingLevel;
@@ -11,8 +12,8 @@ use precision_project::{OpenAuthority, OpenOptions, OpenOutcome, Project};
 use precision_store_redb::RedbStore;
 use precision_version_control::{
     Capabilities, CheckpointRequest, CommitIdentity, CommitMetadata, CommitSummary, GitOperation,
-    HistoricalProjectFile, MergeDriverRegistration, ProjectTreeWalk, RevisionId, TreeStatus,
-    VersionControl, VersionControlError, WrittenCheckpoint,
+    HistoricalProjectFile, MergeDriverRegistration, ProjectTreeWalk, RevisionId, TrackedPath,
+    TreeStatus, VersionControl, VersionControlError, WrittenCheckpoint,
 };
 use precision_version_control_gix::GixVersionControl;
 
@@ -77,6 +78,10 @@ impl VersionControl for ActingOnTip {
 
     fn status(&self) -> Result<TreeStatus, VersionControlError> {
         self.inner.status()
+    }
+
+    fn tracked_below(&self, folder: &Path) -> Result<Vec<TrackedPath>, VersionControlError> {
+        self.inner.tracked_below(folder)
     }
 
     fn operation_in_progress(&self) -> Result<Option<GitOperation>, VersionControlError> {

@@ -1,12 +1,13 @@
 use std::fmt::Debug;
 use std::ops::ControlFlow;
+use std::path::Path;
 
 use crate::checkpoint::{CheckpointRequest, WrittenCheckpoint};
 use crate::error::VersionControlError;
 use crate::history::{CommitMetadata, CommitSummary, HistoricalProjectFile, ProjectTreeWalk};
 use crate::merge_driver::MergeDriverRegistration;
 use crate::revision::RevisionId;
-use crate::status::{GitOperation, TreeStatus};
+use crate::status::{GitOperation, TrackedPath, TreeStatus};
 use crate::support::Capabilities;
 
 /// Version control of the project tree.
@@ -80,6 +81,15 @@ pub trait VersionControl: Debug + Send + Sync {
     ///
     /// [`VersionControlError`] when the repository or the tree cannot be read.
     fn status(&self) -> Result<TreeStatus, VersionControlError>;
+
+    /// What the repositories that hold `folder` track of it, in their index or in the commit of their branch.
+    /// An entry is the folder when the file system reads it as the folder, however it is spelled.
+    /// A folder that is a link is compared both as the link and as the folder it leads to.
+    ///
+    /// # Errors
+    ///
+    /// [`VersionControlError`] when the repository of the project cannot be read.
+    fn tracked_below(&self, folder: &Path) -> Result<Vec<TrackedPath>, VersionControlError>;
 
     /// The git operation in progress in the repository, when one stopped before it was concluded.
     ///

@@ -38,6 +38,8 @@ impl<S: Store, V: VersionControl> Operations<S, V> {
         if super::projection_entry::projection_entry()?.is_break() {
             return Ok(ControlFlow::Break(()));
         }
+        // Refused before the input is recorded as one of the project.
+        self.project.refuse_received_state()?;
         let ControlFlow::Continue(loaded) = self.load_file(path, None)? else {
             return Ok(ControlFlow::Break(()));
         };
@@ -55,7 +57,7 @@ impl<S: Store, V: VersionControl> Operations<S, V> {
         {
             return Ok(ControlFlow::Break(()));
         }
-        self.locations.record(identity, path)?;
+        self.locations.record(&self.project, identity, path)?;
         self.images().insert(identity, Arc::clone(&loaded));
         Ok(ControlFlow::Continue(loaded))
     }
@@ -81,7 +83,7 @@ impl<S: Store, V: VersionControl> Operations<S, V> {
         }
         let path = self
             .locations
-            .lookup(input)?
+            .lookup(&self.project, input)?
             .ok_or(OperationError::InputNotLoaded { input })?;
         let ControlFlow::Continue(loaded) = self.load_file(&path, Some(input))? else {
             return Ok(ControlFlow::Break(()));

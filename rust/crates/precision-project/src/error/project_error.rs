@@ -6,7 +6,7 @@ use precision_journal::{JournalError, Sequence};
 use precision_no_follow::LinkRefused;
 use precision_project_format::{ManifestError, TreeError};
 use precision_store::OpenError;
-use precision_version_control::VersionControlError;
+use precision_version_control::{TrackedPath, VersionControlError};
 use thiserror::Error;
 
 /// Failure of an operation on a project.
@@ -24,6 +24,24 @@ pub enum ProjectError {
     /// A link stands where a file or a folder of the project belongs.
     #[error("nothing of this project is read or written through a link")]
     Linked(#[source] LinkRefused),
+    /// The local state is tracked by a repository, so it can have come with the tree from another machine.
+    #[error(
+        "the local state {} is tracked by the repository {}, and a tracked local state is not used",
+        .state.display(),
+        .tracked.first().map_or_else(String::new, |held| held.repository.display().to_string())
+    )]
+    LocalStateTracked {
+        /// The local state of the project.
+        state: PathBuf,
+        /// What the repositories that hold it track of it.
+        tracked: Vec<TrackedPath>,
+    },
+    /// The local state is a repository or holds one, so it can have come with the tree from another machine.
+    #[error("the local state {} holds a repository, and such a local state is not used", .state.display())]
+    LocalStateRepository {
+        /// The local state of the project.
+        state: PathBuf,
+    },
     /// The project tree cannot be read.
     #[error("the project tree cannot be read")]
     Tree(#[from] TreeError),

@@ -1,9 +1,11 @@
+use std::collections::BTreeSet;
 use std::fmt;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 #[cfg(feature = "fault-injection")]
 use std::sync::Arc;
+use std::sync::Mutex;
 
 use precision_version_control::VersionControlError;
 
@@ -16,6 +18,10 @@ use crate::constants::{ATTRIBUTES_FILE, IGNORE_FILE, PROJECT_DIRECTORY, REPOSITO
 pub struct GixVersionControl {
     pub(crate) repository: gix::ThreadSafeRepository,
     pub(crate) root: PathBuf,
+    /// Who the owner of the repository, and of those above it, is taken to be.
+    pub(crate) owner: Owner,
+    /// The repositories above the project that were already said to be unreadable.
+    pub(crate) told: Mutex<BTreeSet<PathBuf>>,
     #[cfg(feature = "fault-injection")]
     pub(crate) cuts: Arc<dyn precision_cut_points::CutHook>,
 }
@@ -48,7 +54,7 @@ impl GixVersionControl {
     fn open_owned(root: &Path, owner: Owner) -> Result<Self, VersionControlError> {
         let repository = Self::open_repository(root, owner)?;
         Self::look_at_managed(root)?;
-        Ok(Self::from_repository(repository, root))
+        Ok(Self::from_repository(repository, root, owner))
     }
 
     /// Refuses a link at a file the version control reads and writes at the root of the working tree.
@@ -149,7 +155,7 @@ impl GixVersionControl {
             }
             Err(error) => return Err(error),
         };
-        let connector = Self::from_repository(repository, root);
+        let connector = Self::from_repository(repository, root, owner);
         connector.install(setup)?;
         Ok(connector)
     }
@@ -162,10 +168,12 @@ impl GixVersionControl {
         self
     }
 
-    fn from_repository(repository: gix::Repository, root: &Path) -> Self {
+    fn from_repository(repository: gix::Repository, root: &Path, owner: Owner) -> Self {
         Self {
             repository: repository.into_sync(),
             root: root.to_path_buf(),
+            owner,
+            told: Mutex::default(),
             #[cfg(feature = "fault-injection")]
             cuts: Arc::new(precision_cut_points::NoCuts),
         }

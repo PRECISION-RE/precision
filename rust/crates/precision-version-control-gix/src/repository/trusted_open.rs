@@ -77,7 +77,7 @@ fn without_includes(options: gix::open::Options) -> gix::open::Options {
 
 /// Whether this account owns the repository entry, the directories it names and the working tree.
 /// A repository that cannot be judged is left to the opening, which says why.
-fn owned_by_this_account(root: &Path) -> bool {
+pub(crate) fn owned_by_this_account(root: &Path) -> bool {
     let judged = || -> Option<bool> {
         let entry = root.join(REPOSITORY_ENTRY);
         let kind = gix::discover::is_git(&entry).ok()?;

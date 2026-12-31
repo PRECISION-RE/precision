@@ -1,11 +1,11 @@
-//! What a repository received from someone else may hold: links where files belong.
+//! What a repository received from someone else may hold: links where files belong, and files of a local state.
 
 use std::fs;
 use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-use precision_version_control::{VersionControl, VersionControlError};
+use precision_version_control::{TrackedPath, VersionControl, VersionControlError};
 use precision_version_control_gix::{GixVersionControl, RepositorySetup};
 
 use crate::common::{TestRepository, git_in};
@@ -60,6 +60,89 @@ fn stage(root: &Path, path: &str, mode: &str, content: &str) {
             &format!("{mode},{},{path}", blob.trim()),
         ],
     );
+}
+
+fn tracked(connector: &GixVersionControl, root: &Path) -> Vec<TrackedPath> {
+    connector
+        .tracked_below(&root.join(LOCAL_STATE_DIRECTORY))
+        .unwrap()
+}
+
+#[test]
+fn a_tracked_local_state_is_found_in_the_index_and_in_the_tip() {
+    let repository = TestRepository::new();
+    let root = repository.root();
+    fs::create_dir_all(root.join(LOCAL_STATE_DIRECTORY)).unwrap();
+    fs::write(root.join(".precision/state.redb"), "local").unwrap();
+    assert_eq!(tracked(&repository.connector, root), []);
+
+    stage(root, ".precision/inputs.json", "100644", "{}");
+    let found = tracked(&repository.connector, root);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].path, ".precision");
+    assert!(found[0].in_index && !found[0].in_tip, "{found:?}");
+
+    git(root, &["commit", "-q", "-m", "state"]);
+    let found = tracked(&repository.connector, root);
+    assert!(found[0].in_index && found[0].in_tip, "{found:?}");
+
+    git(root, &["rm", "-q", "--cached", ".precision/inputs.json"]);
+    let found = tracked(&repository.connector, root);
+    assert!(!found[0].in_index && found[0].in_tip, "{found:?}");
+}
+
+#[test]
+fn a_spelling_the_file_system_reads_as_the_folder_is_the_folder() {
+    let repository = TestRepository::new();
+    let root = repository.root();
+    fs::create_dir_all(root.join(LOCAL_STATE_DIRECTORY)).unwrap();
+    stage(root, ".PRECISION/inputs.json", "100644", "{}");
+    stage(root, ".precision-notes/kept", "100644", "other");
+
+    let found: Vec<String> = tracked(&repository.connector, root)
+        .into_iter()
+        .map(|held| held.path)
+        .collect();
+    // The file system says whether the two names are one folder.
+    let same = fs::metadata(root.join(".PRECISION")).is_ok();
+    assert_eq!(
+        found,
+        if same {
+            vec![".PRECISION".to_owned()]
+        } else {
+            Vec::new()
+        }
+    );
+}
+
+#[test]
+fn the_repository_above_a_folder_answers_for_it() {
+    let outer = tempfile::tempdir().unwrap();
+    git(outer.path(), &["init", "-q"]);
+    let below = outer.path().join("sub");
+    fs::create_dir_all(below.join(LOCAL_STATE_DIRECTORY)).unwrap();
+    stage(outer.path(), "sub/.precision/inputs.json", "100644", "{}");
+    let inner = GixVersionControl::initialize(
+        &below,
+        &RepositorySetup::new("precision merge-driver", LOCAL_STATE_DIRECTORY),
+    )
+    .unwrap();
+
+    let found = tracked(&inner, &below);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].path, "sub/.precision");
+}
+
+#[test]
+fn a_link_of_the_user_at_the_local_state_is_not_tracked() {
+    let repository = TestRepository::new();
+    let root = repository.root();
+    let elsewhere = tempfile::tempdir().unwrap();
+    link(&root.join(LOCAL_STATE_DIRECTORY), elsewhere.path());
+    assert_eq!(tracked(&repository.connector, root), []);
+    // The same link brought by the repository is.
+    stage(root, ".precision", "120000", "elsewhere");
+    assert_eq!(tracked(&repository.connector, root).len(), 1);
 }
 
 #[test]
@@ -162,4 +245,125 @@ fn a_repository_of_another_account_is_refused_whatever_its_own_configuration_say
     refused(GixVersionControl::open_as_foreign(root).unwrap_err());
     // The same repository owned by this account opens.
     GixVersionControl::open(root).unwrap();
+}
+
+/// A repository above a project: the project is the folder `sub`, with a repository of its own.
+fn nested() -> (tempfile::TempDir, GixVersionControl) {
+    nested_with(&[])
+}
+
+/// [`nested`] with the repository above made with `options` of `git init`.
+fn nested_with(options: &[&str]) -> (tempfile::TempDir, GixVersionControl) {
+    let outer = tempfile::tempdir().unwrap();
+    let mut init = vec!["init", "-q"];
+    init.extend_from_slice(options);
+    git(outer.path(), &init);
+    for (key, value) in [
+        ("user.name", "Test Person"),
+        ("user.email", "test@example.test"),
+    ] {
+        git(outer.path(), &["config", key, value]);
+    }
+    let below = outer.path().join("sub");
+    fs::create_dir_all(below.join(LOCAL_STATE_DIRECTORY)).unwrap();
+    let inner = GixVersionControl::initialize(
+        &below,
+        &RepositorySetup::new("precision merge-driver", LOCAL_STATE_DIRECTORY),
+    )
+    .unwrap();
+    (outer, inner)
+}
+
+#[test]
+fn a_tree_above_the_project_that_is_not_one_git_records_refuses_it_by_name() {
+    let (outer, inner) = nested();
+    let broken = outer.path().join("broken-tree");
+    fs::write(&broken, "not a tree").unwrap();
+    let tree = git(
+        outer.path(),
+        &[
+            "hash-object",
+            "-w",
+            "-t",
+            "tree",
+            "--literally",
+            "broken-tree",
+        ],
+    );
+    let commit = git(outer.path(), &["commit-tree", "-m", "broken", tree.trim()]);
+    git(outer.path(), &["update-ref", "HEAD", commit.trim()]);
+
+    let error = inner
+        .tracked_below(&outer.path().join("sub").join(LOCAL_STATE_DIRECTORY))
+        .unwrap_err();
+    assert!(
+        matches!(&error, VersionControlError::EnclosingRepository { path, .. }
+            if path.file_name() == outer.path().file_name()),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn a_damaged_index_above_the_project_is_passed_by_and_that_of_the_project_is_not() {
+    let (outer, inner) = nested();
+    let below = outer.path().join("sub");
+    fs::write(outer.path().join(".git/index"), "not an index").unwrap();
+    assert_eq!(tracked(&inner, &below), []);
+
+    stage(&below, "kept", "100644", "kept");
+    fs::write(below.join(".git/index"), "not an index").unwrap();
+    let error = inner
+        .tracked_below(&below.join(LOCAL_STATE_DIRECTORY))
+        .unwrap_err();
+    assert!(
+        matches!(error, VersionControlError::Git { .. }),
+        "{error:?}"
+    );
+}
+
+/// git refuses such a name on Windows, so the entry is put in the index as another system could record it.
+#[cfg(windows)]
+#[test]
+fn a_name_that_windows_reads_as_the_folder_is_the_folder() {
+    let repository = TestRepository::new();
+    let root = repository.root();
+    fs::create_dir_all(root.join(LOCAL_STATE_DIRECTORY)).unwrap();
+    stage(root, ".precision./inputs.json", "100644", "{}");
+    let found = tracked(&repository.connector, root);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].path, ".precision.");
+}
+
+#[test]
+fn the_index_above_the_project_is_read_when_only_its_references_cannot_be() {
+    let probe = tempfile::tempdir().unwrap();
+    if !git_in(probe.path(), &["init", "-q", "--ref-format=reftable"])
+        .status
+        .success()
+    {
+        eprintln!(
+            "skipped the_index_above_the_project_is_read_when_only_its_references_cannot_be: this git does not know \
+             --ref-format=reftable"
+        );
+        return;
+    }
+    let (outer, inner) = nested_with(&["--ref-format=reftable"]);
+    let below = outer.path().join("sub");
+    stage(outer.path(), "sub/.precision/inputs.json", "100644", "{}");
+
+    let found = tracked(&inner, &below);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].in_index && !found[0].in_tip, "{found:?}");
+}
+
+#[test]
+fn a_repository_above_the_project_with_sha_256_object_names_is_read() {
+    let (outer, inner) = nested_with(&["--object-format=sha256"]);
+    let below = outer.path().join("sub");
+    stage(outer.path(), "sub/.precision/inputs.json", "100644", "{}");
+    git(outer.path(), &["commit", "-q", "-m", "state"]);
+
+    let found = tracked(&inner, &below);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].in_index && found[0].in_tip, "{found:?}");
 }

@@ -1,10 +1,11 @@
 use std::ops::ControlFlow;
+use std::path::Path;
 
 use gix::ObjectId;
 use precision_version_control::{
     Capabilities, Capability, CheckpointRequest, CommitIdentity, CommitMetadata, CommitSummary,
     GitOperation, HistoricalProjectFile, MergeDriverRegistration, PrecisionTrailers,
-    ProjectTreeWalk, RevisionId, TreeStatus, VersionControl, VersionControlError,
+    ProjectTreeWalk, RevisionId, TrackedPath, TreeStatus, VersionControl, VersionControlError,
     WrittenCheckpoint,
 };
 
@@ -121,6 +122,10 @@ impl VersionControl for GixVersionControl {
         let committed = managed_files(&repo, tree)?;
         let working = working_blobs(&repo, &self.root, &project_files::collect(&self.root)?)?;
         Ok(TreeStatus::new(differing_paths(&committed, &working)))
+    }
+
+    fn tracked_below(&self, folder: &Path) -> Result<Vec<TrackedPath>, VersionControlError> {
+        self.tracked_paths(folder)
     }
 
     fn operation_in_progress(&self) -> Result<Option<GitOperation>, VersionControlError> {

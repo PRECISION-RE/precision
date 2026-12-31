@@ -42,6 +42,18 @@ pub enum VersionControlError {
         /// The working tree, as git's `safe.directory` names it.
         path: PathBuf,
     },
+    /// A repository above the project holds something that cannot be read as git records it, so what it tracks of
+    /// the project is not known.
+    #[error(
+        "the repository at {path}, which holds the project, cannot be read for what it tracks of it"
+    )]
+    EnclosingRepository {
+        /// Its working tree.
+        path: PathBuf,
+        /// What could not be read.
+        #[source]
+        source: Box<dyn Error + Send + Sync>,
+    },
     /// A file the version control reads or writes is reached through a link.
     #[error("a file of the repository is not reached through a link")]
     Linked(#[source] LinkRefused),

@@ -25,3 +25,6 @@ pub const CHECKPOINT_INTENT_RECORDED: precision_cut_points::CutPoint =
 #[cfg(feature = "fault-injection")]
 pub const CHECKPOINT_FLUSHED_BEFORE_RECORD: precision_cut_points::CutPoint =
     precision_cut_points::CutPoint::new("checkpoint-flushed-before-record");
+
+/// Entry that makes a directory the working tree of a repository.
+pub(crate) const REPOSITORY_ENTRY: &str = ".git";

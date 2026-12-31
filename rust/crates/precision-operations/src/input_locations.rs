@@ -5,7 +5,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use precision_binary_model::InputIdentity;
+use precision_project::Project;
 use precision_project_format::replace_file;
+use precision_store::Store;
+use precision_version_control::VersionControl;
 
 use crate::error::OperationError;
 
@@ -13,6 +16,9 @@ use crate::error::OperationError;
 ///
 /// The project identifies an input by the SHA-256 of its content and does not keep the file, so a later run finds
 /// the input again through the path remembered here and checks the content against the identity.
+///
+/// A path of this file is opened as it stands, a network share included, so the file is read only as long as no
+/// repository tracks the local state: see [`Project::refuse_received_state`].
 #[derive(Debug)]
 pub(crate) struct InputLocations {
     path: PathBuf,
@@ -29,12 +35,14 @@ impl InputLocations {
     }
 
     /// Remembers that `input` was loaded from `location`.
-    pub(crate) fn record(
+    pub(crate) fn record<S: Store, V: VersionControl>(
         &self,
+        project: &Project<S, V>,
         input: InputIdentity,
         location: &Path,
     ) -> Result<(), OperationError> {
         let _turn = self.lock();
+        project.refuse_received_state()?;
         let mut known = self.read()?;
         let text = location
             .to_str()
@@ -54,8 +62,13 @@ impl InputLocations {
     }
 
     /// The path `input` was loaded from, if the project remembers one.
-    pub(crate) fn lookup(&self, input: InputIdentity) -> Result<Option<PathBuf>, OperationError> {
+    pub(crate) fn lookup<S: Store, V: VersionControl>(
+        &self,
+        project: &Project<S, V>,
+        input: InputIdentity,
+    ) -> Result<Option<PathBuf>, OperationError> {
         let _turn = self.lock();
+        project.refuse_received_state()?;
         Ok(self.read()?.get(&input.to_string()).map(PathBuf::from))
     }
 

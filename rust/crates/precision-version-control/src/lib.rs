@@ -31,6 +31,6 @@ pub use history::{CommitMetadata, CommitSummary, HistoricalProjectFile, ProjectT
 pub use identity::{CommitIdentity, CommitIdentityError, CommitSignature, CommitTime};
 pub use merge_driver::MergeDriverRegistration;
 pub use revision::{RevisionId, RevisionIdError};
-pub use status::{GitOperation, TreeStatus};
+pub use status::{GitOperation, TrackedPath, TreeStatus};
 pub use support::{Capabilities, Capability};
 pub use trailers::PrecisionTrailers;

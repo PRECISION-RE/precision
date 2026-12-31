@@ -18,5 +18,6 @@ mod history_evaluation;
 mod hooks;
 mod project_tree;
 mod repository;
+mod tracked;
 
 pub use repository::{GixVersionControl, RepositorySetup};

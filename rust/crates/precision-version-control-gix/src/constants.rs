@@ -48,6 +48,9 @@ pub const POST_COMMIT_HOOK: &str = "post-commit";
 /// Name of the file holding the message handed to the commit-message hook.
 pub const COMMIT_MESSAGE_FILE: &str = "COMMIT_EDITMSG";
 
+/// Separator of the paths git records.
+pub const PATH_SEPARATOR: u8 = b'/';
+
 /// Name of the configuration file of a repository, in its common directory.
 pub const CONFIGURATION_FILE: &str = "config";
 
