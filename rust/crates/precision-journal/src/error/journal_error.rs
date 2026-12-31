@@ -441,6 +441,15 @@ pub enum JournalError {
         #[source]
         source: precision_error_cause::Cause<Box<JournalError>>,
     },
+    /// A file the entry changes cannot be replaced without losing what protects it, so nothing is recorded.
+    #[error("this command is not recorded: the file {path} cannot be replaced")]
+    Unreplaceable {
+        /// The file.
+        path: PathBuf,
+        /// Why it cannot be replaced.
+        #[source]
+        source: io::Error,
+    },
     /// A choice between two versions stopped after some of the files were written.
     #[error(
         "the choice stopped before every file was written; versions already set aside are kept as {}",

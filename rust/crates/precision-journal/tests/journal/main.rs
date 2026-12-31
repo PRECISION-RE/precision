@@ -91,3 +91,7 @@ mod merge_review_images;
 
 #[cfg(test)]
 mod persistent_merge_evaluation_images;
+
+#[cfg(test)]
+#[cfg(windows)]
+mod unreplaceable;

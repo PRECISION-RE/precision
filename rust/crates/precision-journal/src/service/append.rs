@@ -6,7 +6,7 @@ use std::sync::Arc;
 use precision_attribution::TrackedAttribution;
 use precision_claims::{Claim, ClaimId, ClaimOwner, ClaimStatus, Element, FactValue, NameRole};
 use precision_project_format::{
-    EntityFile, EntityPath, HeldFileWait, ProjectFile, ProjectManifest,
+    EntityFile, EntityPath, HeldFileWait, ProjectFile, ProjectManifest, check_replaceable,
 };
 use precision_resource_bounds::ResourceBounds;
 use precision_store::{Store, StoreRead, StoreWriter};
@@ -20,6 +20,7 @@ use super::{review_changes::ReviewChanges, reviews::edited_reviews};
 use crate::constants::JOURNAL_COMMITTED_BEFORE_MATERIALIZATION;
 use crate::constants::MATERIALIZED_KEY;
 use crate::derived::{CatalogWrite, WriteIntent, with_catalog_changes};
+use crate::digest::ContentDigest;
 use crate::entry::{
     ConflictChange, EntityChange, JournalEntry, ManifestChange, MergeReviewChange, OperationKind,
 };
@@ -383,8 +384,10 @@ impl<S: Store> Journal<S> {
         Ok(ControlFlow::Continue(AppendOutcome::Committed { sequence }))
     }
 
-    /// Refuses `entry` when a file it changes provably holds neither its pre-image nor its post-image.
+    /// Refuses `entry` when a file it changes provably holds neither its pre-image nor its post-image, or when a
+    /// file it is about to replace cannot be replaced without losing what protects it.
     ///
+    /// A file that already holds its post-image is not replaced, and is not tried.
     /// A file that cannot be read within its bound is not concluded here.
     /// The entry then commits as pending, and materialization and recovery read the file again before any write.
     fn check_pre_images(&self, entry: &JournalEntry) -> Result<(), JournalError> {
@@ -406,6 +409,12 @@ impl<S: Store> Journal<S> {
                         found,
                     },
                 )));
+            }
+            // A removal gives nothing to a new file.
+            if changed.after != ContentDigest::of(&[]) {
+                let path = self.path_of(changed.file);
+                check_replaceable(&path)
+                    .map_err(|source| JournalError::Unreplaceable { path, source })?;
             }
         }
         Ok(())
