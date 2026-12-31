@@ -3,7 +3,9 @@ use std::fs;
 use clap::Command;
 use precision_project::{OpenAuthority, OpenOptions, OpenOutcome, Project};
 use precision_project_format::constants::LOCAL_STATE_DIRECTORY;
-use precision_version_control_gix::{GixVersionControl, RepositorySetup};
+#[cfg(not(feature = "fault-injection"))]
+use precision_version_control_gix::GixVersionControl;
+use precision_version_control_gix::RepositorySetup;
 
 use crate::arguments::GlobalArguments;
 use crate::composition::{
@@ -51,10 +53,12 @@ impl InitCommand {
             return Ok(std::ops::ControlFlow::Break(()));
         }
         fs::create_dir_all(&globals.project).map_err(io_error)?;
-        let connector = GixVersionControl::initialize(
-            &globals.project,
-            &RepositorySetup::new(command, LOCAL_STATE_DIRECTORY),
-        )?;
+        let setup = RepositorySetup::new(command, LOCAL_STATE_DIRECTORY);
+        #[cfg(feature = "fault-injection")]
+        let connector =
+            crate::fault_injection::FaultInjection::initialize(globals, &globals.project, &setup)?;
+        #[cfg(not(feature = "fault-injection"))]
+        let connector = GixVersionControl::initialize(&globals.project, &setup)?;
         let memory = authority.memory();
         let std::ops::ControlFlow::Continue(opened) =
             Project::<AppStore, AppVersionControl>::open_with_checkpoint(

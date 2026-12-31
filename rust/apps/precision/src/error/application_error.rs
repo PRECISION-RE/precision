@@ -13,7 +13,7 @@ use precision_transport::{ExchangeError, TransportError};
 use precision_version_control::VersionControlError;
 use thiserror::Error;
 
-use super::{MergeStage, address_remedy};
+use super::{MergeStage, address_remedy, received_remedy};
 
 const DAEMON_UNAVAILABLE: &str = "the daemon of the project cannot be used";
 
@@ -214,6 +214,11 @@ pub(crate) enum ApplicationError {
 }
 
 impl ApplicationError {
+    /// What the caller can do, one step a line.
+    pub(crate) fn steps(&self) -> Vec<String> {
+        received_remedy::of(self).unwrap_or_else(|| self.remedy().into_iter().collect())
+    }
+
     /// The command that remedies this failure, when one does.
     ///
     /// A refusal of the derived representation of the store that reaches a command as its own failure names the lift,

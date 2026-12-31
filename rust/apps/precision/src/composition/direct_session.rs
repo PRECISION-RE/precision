@@ -137,6 +137,9 @@ impl DirectSession {
         if authority.check()?.is_break() {
             return Ok(std::ops::ControlFlow::Break(()));
         }
+        #[cfg(feature = "fault-injection")]
+        let connector = crate::fault_injection::FaultInjection::open(globals, root);
+        #[cfg(not(feature = "fault-injection"))]
         let connector = GixVersionControl::open(root);
         if OpenAuthority::entry()?.is_break() {
             return Ok(std::ops::ControlFlow::Break(()));

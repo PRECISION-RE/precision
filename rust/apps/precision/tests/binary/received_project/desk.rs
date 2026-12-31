@@ -1,10 +1,12 @@
 //! A folder where a test plays the author of a project and the user who receives it.
 //! Every git command and every run of the binary reads a git configuration of this folder alone.
 
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::fs;
+use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Child, Command, Output, Stdio};
 
 use precision_fixtures::{SMALL_IMAGE_TEXT_ADDRESS, small_image};
 
@@ -13,6 +15,7 @@ const LONGEST_LINE: usize = 4200;
 
 pub(super) struct Desk {
     folder: tempfile::TempDir,
+    moved_aside: Cell<u32>,
 }
 
 /// A directory the binary and git run on.
@@ -22,7 +25,25 @@ pub(super) struct Project<'desk> {
     endpoints: tempfile::TempDir,
 }
 
+/// A daemon of a project, stopped when it is dropped.
+pub(super) struct Daemon(Child);
+
 impl Desk {
+    /// Whether this git makes a repository with `option`, and says by name when a test is left out.
+    pub(super) fn knows(option: &str, test: &str) -> bool {
+        let folder = tempfile::tempdir().unwrap();
+        let made = Command::new("git")
+            .args(["init", "-q", option])
+            .current_dir(folder.path())
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .output()
+            .unwrap();
+        if !made.status.success() {
+            eprintln!("skipped {test}: this git does not know {option}");
+        }
+        made.status.success()
+    }
+
     pub(super) fn new() -> Self {
         let folder = tempfile::tempdir().unwrap();
         fs::write(
@@ -32,7 +53,10 @@ impl Desk {
         )
         .unwrap();
         fs::write(folder.path().join("configuration.toml"), "").unwrap();
-        Self { folder }
+        Self {
+            folder,
+            moved_aside: Cell::new(0),
+        }
     }
 
     pub(super) fn path(&self, name: &str) -> PathBuf {
@@ -59,6 +83,22 @@ impl Desk {
             root,
             endpoints: builder.tempdir().unwrap(),
         }
+    }
+
+    /// A new repository that holds no project.
+    pub(super) fn repository(&self, name: &str) -> Project<'_> {
+        self.repository_with(name, &[])
+    }
+
+    /// A new repository made with `options` of `git init`.
+    pub(super) fn repository_with(&self, name: &str, options: &[&str]) -> Project<'_> {
+        let root = self.path(name);
+        fs::create_dir(&root).unwrap();
+        let project = self.at(root);
+        let mut arguments = vec!["init", "-q"];
+        arguments.extend_from_slice(options);
+        project.git(&arguments);
+        project
     }
 
     /// A project that the binary initialised.
@@ -158,6 +198,18 @@ impl Project<'_> {
         String::from_utf8(output.stdout).unwrap()
     }
 
+    /// What the binary said on its error output of a command that succeeded.
+    pub(super) fn warned(&self, arguments: &[&str]) -> String {
+        let output = self.run(arguments);
+        let said = String::from_utf8(output.stderr).unwrap();
+        assert!(
+            output.status.success(),
+            "{arguments:?} on {} failed: {said}",
+            self.root.display()
+        );
+        said
+    }
+
     /// What the binary said of a command it refused.
     pub(super) fn refused(&self, arguments: &[&str]) -> String {
         let output = self.run(arguments);
@@ -197,6 +249,116 @@ impl Project<'_> {
         self.git(&["commit", "-q", "--allow-empty", "-m", subject]);
     }
 
+    pub(super) fn commit(&self, subject: &str) {
+        self.git(&["commit", "-q", "-m", subject]);
+    }
+
+    /// Stages `path` as a symbolic link to `target`, without making it in this working tree.
+    pub(super) fn track_link(&self, path: &str, target: &str) {
+        self.git(&["rm", "-r", "-q", "--cached", "--ignore-unmatch", path]);
+        self.track(path, "120000", target);
+    }
+
+    /// Stages `path` as a program holding `text`.
+    pub(super) fn track_executable(&self, path: &str, text: &str) {
+        self.track(path, "100755", text);
+    }
+
+    /// Stages `path` as a file holding `text`, under this exact name.
+    pub(super) fn track_text(&self, path: &str, text: &str) {
+        self.track(path, "100644", text);
+    }
+
+    fn track(&self, path: &str, mode: &str, content: &str) {
+        let blob = self.blob(content);
+        self.git(&[
+            "-c",
+            "core.protectNTFS=false",
+            "update-index",
+            "--add",
+            "--cacheinfo",
+            &format!("{mode},{blob},{path}"),
+        ]);
+    }
+
+    /// Stages a file holding `text` under a name of any bytes, as another system can record it.
+    pub(super) fn track_bytes(&self, path: &[u8], text: &str) {
+        let mut record = format!("100644 {}\t", self.blob(text)).into_bytes();
+        record.extend_from_slice(path);
+        record.push(0);
+        self.fed(&["update-index", "-z", "--index-info"], &record);
+    }
+
+    fn blob(&self, content: &str) -> String {
+        let written = self.fed(&["hash-object", "-w", "--stdin"], content.as_bytes());
+        written.trim().to_owned()
+    }
+
+    /// git given `input` to read.
+    fn fed(&self, arguments: &[&str], input: &[u8]) -> String {
+        let mut child = self
+            .desk
+            .git_command(&self.root)
+            .args(arguments)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(input).unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert!(output.status.success(), "git {arguments:?} failed");
+        String::from_utf8(output.stdout).unwrap()
+    }
+
+    /// A clone of `source` whose files are not checked out: what it tracks is in its commit alone.
+    pub(super) fn clone_without_files(&self, source: &Project<'_>, name: &str) -> Project<'_> {
+        let root = self.desk.path(name);
+        let output = self
+            .desk
+            .git_command(&self.desk.path(""))
+            .args(["clone", "-q", "-n"])
+            .arg(&source.root)
+            .arg(&root)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let project = self.desk.at(root);
+        project.identify();
+        project
+    }
+
+    /// The one folder of this directory, the repository aside, under the name git gave it.
+    pub(super) fn folder(&self) -> PathBuf {
+        let mut folders = fs::read_dir(&self.root)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| path.is_dir() && !path.ends_with(".git"));
+        let folder = folders.next().expect("the clone made a folder");
+        assert!(folders.next().is_none());
+        folder
+    }
+
+    pub(super) fn tracked(&self, path: &str) -> String {
+        self.git(&["ls-files", "--", path])
+    }
+
+    /// Whether any commit of the repository holds `text`.
+    pub(super) fn history_holds(&self, text: &str) -> bool {
+        let everything = self.git(&["log", "--all", "-p", "--text", "--no-renames"]);
+        everything.contains(text)
+    }
+
+    /// The files of the project tree and the commit of the branch.
+    pub(super) fn tree(&self) -> (String, BTreeMap<PathBuf, Vec<u8>>) {
+        let mut files = BTreeMap::new();
+        collect(&self.root.join("precision"), &mut files);
+        (self.git(&["rev-parse", "HEAD"]), files)
+    }
+
     pub(super) fn entity_file(&self) -> PathBuf {
         let mut files = BTreeMap::new();
         collect(&self.root.join("precision/entities"), &mut files);
@@ -223,6 +385,158 @@ impl Project<'_> {
             name,
         ]);
     }
+
+    pub(super) fn daemon(&self) -> Daemon {
+        let mut child = self
+            .command(&["daemon"])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::inherit())
+            .spawn()
+            .unwrap();
+        let mut startup = String::new();
+        BufReader::new(child.stdout.take().unwrap())
+            .read_line(&mut startup)
+            .unwrap();
+        assert!(!startup.is_empty(), "the daemon did not start");
+        Daemon(child)
+    }
+
+    /// Does what the refusal says, step by step and word for word. A step it cannot do fails the test.
+    pub(super) fn follow(&self, refusal: &str) {
+        let mut lines = refusal
+            .lines()
+            .skip_while(|line| !line.starts_with("  remedy: "));
+        let first = lines.next().expect("the refusal says what to do");
+        let steps = std::iter::once(&first["  remedy: ".len()..]).chain(
+            lines
+                .take_while(|line| line.starts_with("    "))
+                .map(str::trim),
+        );
+        for step in steps {
+            self.follow_step(step);
+        }
+    }
+
+    fn follow_step(&self, step: &str) {
+        if let Some(path) = step.strip_prefix("delete the link itself, not what it leads to: ") {
+            delete_link(Path::new(path));
+        } else if let Some(command) = step.strip_prefix("then run: precision --project \"") {
+            let root = command.strip_suffix("\" init").expect(step);
+            self.desk.at(PathBuf::from(root)).succeed(&["init"]);
+        } else if let Some(path) = step
+            .strip_prefix("set this folder aside, and keep it until you know whether it is yours: ")
+            .or_else(|| step.strip_prefix("set this aside, and keep it: "))
+        {
+            let aside = self.desk.moved_aside.get() + 1;
+            self.desk.moved_aside.set(aside);
+            fs::rename(path, self.desk.path(&format!("aside-{aside}"))).unwrap();
+        } else if let Some(line) = step
+            .strip_prefix("stop tracking it: ")
+            .or_else(|| step.strip_prefix("then: "))
+            .or_else(|| step.strip_prefix("if you trust what is in it, run: "))
+        {
+            self.shell(line);
+        } else {
+            assert!(
+                step == "then run the command again"
+                    || step.starts_with("a state you made yourself"),
+                "a step no user could type: {step}"
+            );
+        }
+    }
+
+    /// Runs one line as the command prompt of the system reads it.
+    fn shell(&self, line: &str) {
+        #[cfg(windows)]
+        let mut command = {
+            use std::os::windows::process::CommandExt;
+
+            let mut command = Command::new("cmd");
+            command.raw_arg(format!("/D /S /C \"{line}\""));
+            command
+        };
+        #[cfg(not(windows))]
+        let mut command = {
+            let mut command = Command::new("sh");
+            command.args(["-c", line]);
+            command
+        };
+        let output = command
+            .current_dir(self.desk.folder.path())
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", self.desk.path("gitconfig"))
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{line} failed: {}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}
+
+impl Daemon {
+    pub(super) fn stop(mut self) {
+        self.0.kill().unwrap();
+        self.0.wait().unwrap();
+    }
+}
+
+impl Drop for Daemon {
+    fn drop(&mut self) {
+        if self.0.kill().is_ok() {
+            self.0.wait().ok();
+        }
+    }
+}
+
+/// Makes `link` lead to the folder `target`: a junction on Windows, which needs no right, a symbolic link elsewhere.
+pub(super) fn link_to_folder(link: &Path, target: &Path) {
+    #[cfg(windows)]
+    {
+        // The command prompt reads a forward slash as the start of a switch.
+        let status = Command::new("cmd")
+            .args(["/D", "/C", "mklink", "/J"])
+            .arg(link.components().collect::<PathBuf>())
+            .arg(target)
+            .stdout(Stdio::null())
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(target, link).unwrap();
+}
+
+/// Copies the folder `from` with everything in it.
+pub(super) fn copy_folder(from: &Path, to: &Path) {
+    fs::create_dir(to).unwrap();
+    for entry in fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_folder(&entry.path(), &target);
+        } else {
+            fs::copy(entry.path(), target).unwrap();
+        }
+    }
+}
+
+/// Removes the link at `path` and nothing of what it leads to.
+fn delete_link(path: &Path) {
+    let metadata = fs::symlink_metadata(path).unwrap();
+    assert!(
+        metadata.file_type().is_symlink(),
+        "{} is no link",
+        path.display()
+    );
+    #[cfg(windows)]
+    if std::os::windows::fs::FileTypeExt::is_symlink_dir(&metadata.file_type()) {
+        fs::remove_dir(path).unwrap();
+        return;
+    }
+    fs::remove_file(path).unwrap();
 }
 
 /// Every line is text to read and of a bounded length, and no line is one a record wrote.

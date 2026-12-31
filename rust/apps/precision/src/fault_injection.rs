@@ -1,10 +1,13 @@
-//! The hidden option that aborts the process at a named cut point of a transaction or of a checkpoint.
+//! The hidden options that put a test where it cannot go: an abort at a named cut point of a transaction or of a
+//! checkpoint, and a repository that another account owns.
 
+use std::path::Path;
 use std::sync::Arc;
 
 use precision_cut_points::{AbortAt, CutHook};
 use precision_project::{OpenOptions, named_cut_point};
-use precision_version_control_gix::GixVersionControl;
+use precision_version_control::VersionControlError;
+use precision_version_control_gix::{GixVersionControl, RepositorySetup};
 
 use crate::arguments::GlobalArguments;
 use crate::error::ApplicationError;
@@ -38,6 +41,31 @@ impl FaultInjection {
             Some(hook) => builder.cut_hook(hook).build(),
             None => builder.build(),
         })
+    }
+
+    /// The repository of `root`, its owner judged as the option says.
+    pub(crate) fn open(
+        globals: &GlobalArguments,
+        root: &Path,
+    ) -> Result<GixVersionControl, VersionControlError> {
+        if globals.fault_injection_foreign_owner {
+            GixVersionControl::open_as_foreign(root)
+        } else {
+            GixVersionControl::open(root)
+        }
+    }
+
+    /// The repository of `root` made or completed, its owner judged as the option says.
+    pub(crate) fn initialize(
+        globals: &GlobalArguments,
+        root: &Path,
+        setup: &RepositorySetup,
+    ) -> Result<GixVersionControl, VersionControlError> {
+        if globals.fault_injection_foreign_owner {
+            GixVersionControl::initialize_as_foreign(root, setup)
+        } else {
+            GixVersionControl::initialize(root, setup)
+        }
     }
 
     /// The connector consulting the hook at its cut points.

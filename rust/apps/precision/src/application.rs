@@ -136,12 +136,10 @@ impl Application {
                 lines.push(format!("  caused by: {text}"));
             }
         }
-        if let Some(remedy) = error.remedy() {
-            // A remedy of several steps gives each one its line.
-            let mut steps = remedy.split('\n');
-            lines.extend(steps.next().map(|step| format!("  remedy: {step}")));
-            lines.extend(steps.map(|step| format!("    {step}")));
-        }
+        // Each step keeps its own line: nothing a step quotes can make another one.
+        let mut steps = error.steps().into_iter();
+        lines.extend(steps.next().map(|step| format!("  remedy: {step}")));
+        lines.extend(steps.map(|step| format!("    {step}")));
         Report::new(lines)
     }
 }

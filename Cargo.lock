@@ -3198,6 +3198,7 @@ dependencies = [
  "precision-loader-object",
  "precision-mcp",
  "precision-msvc-pelite",
+ "precision-no-follow",
  "precision-operations",
  "precision-pass-host",
  "precision-project",

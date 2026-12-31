@@ -100,6 +100,15 @@ pub(crate) struct GlobalArguments {
         env = "PRECISION_FAULT_INJECTION_CUT_POINT"
     )]
     pub fault_injection_cut_point: Option<String>,
+    /// Takes the owner of the repository to be another account, which a test cannot be.
+    #[cfg(feature = "fault-injection")]
+    #[arg(
+        long,
+        global = true,
+        hide = true,
+        env = "PRECISION_FAULT_INJECTION_FOREIGN_OWNER"
+    )]
+    pub fault_injection_foreign_owner: bool,
 }
 
 impl GlobalArguments {

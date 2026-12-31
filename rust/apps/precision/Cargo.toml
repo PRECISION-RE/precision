@@ -42,6 +42,7 @@ precision-decoder-yaxpeax-x86.workspace = true
 precision-error-cause = { workspace = true, optional = true }
 precision-loader-object.workspace = true
 precision-msvc-pelite.workspace = true
+precision-no-follow.workspace = true
 precision-mcp = { workspace = true, optional = true }
 precision-operations.workspace = true
 precision-project.workspace = true
