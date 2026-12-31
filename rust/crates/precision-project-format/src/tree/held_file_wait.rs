@@ -11,15 +11,16 @@ use crate::constants::HELD_FILE_WAIT_LIMIT;
 /// A command makes one value and passes it to every file it touches, so the wait is bounded for the whole command.
 /// Only the time during which a file is refused is counted.
 #[derive(Debug)]
+#[cfg_attr(not(windows), derive(Default))]
 pub struct HeldFileWait {
     #[cfg(windows)]
     remaining: Duration,
 }
 
+#[cfg(windows)]
 impl Default for HeldFileWait {
     fn default() -> Self {
         Self {
-            #[cfg(windows)]
             remaining: HELD_FILE_WAIT_LIMIT,
         }
     }
