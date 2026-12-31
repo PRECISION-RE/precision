@@ -426,6 +426,18 @@ pub enum JournalError {
         #[source]
         source: precision_error_cause::Cause<Box<JournalError>>,
     },
+    /// A choice between two versions stopped after some of the files were written.
+    #[error(
+        "the choice stopped before every file was written; versions already set aside are kept as {}",
+        listed(.kept)
+    )]
+    ChoiceStopped {
+        /// Where the versions set aside before the stop are.
+        kept: Vec<PathBuf>,
+        /// Why the next file could not be written.
+        #[source]
+        source: precision_error_cause::Cause<Box<JournalError>>,
+    },
     /// An earlier entry could not be written to the tree, so the command is not recorded.
     #[error(
         "this command is not recorded: the entry {sequence} is recorded before it and is not yet written to the \
@@ -665,6 +677,14 @@ impl JournalError {
             _ => None,
         }
     }
+}
+
+/// The paths of `kept`, one after the other.
+fn listed(kept: &[PathBuf]) -> String {
+    kept.iter()
+        .map(|path| path.display().to_string())
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 impl From<super::AnalysisRevisionConflict> for JournalError {

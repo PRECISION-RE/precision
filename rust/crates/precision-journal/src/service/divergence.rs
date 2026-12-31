@@ -45,6 +45,7 @@ impl<S: Store> Journal<S> {
     /// [`JournalError::DivergenceChoiceRequiresHuman`] for a decision no person made.
     /// [`JournalError::NoDivergence`] when no pending entry waits for a choice.
     /// [`JournalError::DivergenceChanged`] when the versions or the pending entry have changed.
+    /// [`JournalError::ChoiceStopped`] when a later file fails after versions were set aside.
     /// The errors of the store and of writing the files.
     pub fn resolve_divergence(
         &self,
@@ -96,16 +97,25 @@ impl<S: Store> Journal<S> {
         let mut kept = Vec::new();
         // Both walks use post-image order. A moved branch makes every file a reviewed file.
         let mut reviewed_files = divergence.files().iter().peekable();
-        for image in images {
+        let written = images.into_iter().try_for_each(|image| {
             let inspected = reviewed_files.next_if(|file| file.file() == image.file);
             if choice == DivergenceChoice::KeepTree && inspected.is_some() {
-                continue;
+                return Ok(());
             }
-            if let Some(copy) = self.write_image(sequence, &image, inspected, &mut wait)? {
-                kept.push(copy);
-            }
+            kept.extend(self.write_image(sequence, &image, inspected, &mut wait)?);
+            Ok(())
+        });
+        if let Err(source) = written.and_then(|()| self.mark_materialized(sequence)) {
+            // The paths are the only way the user learns where the versions that left their names are.
+            return Err(if kept.is_empty() {
+                source
+            } else {
+                JournalError::ChoiceStopped {
+                    kept,
+                    source: Box::new(source).into(),
+                }
+            });
         }
-        self.mark_materialized(sequence)?;
         self.announce(&entry);
         tracing::info!(entry = %sequence, ?choice, ?kept, "a user chose between two versions");
         Ok(kept)

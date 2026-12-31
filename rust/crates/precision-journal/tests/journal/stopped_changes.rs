@@ -336,3 +336,54 @@ fn a_version_kept_beside_a_vacant_name_is_not_said_to_have_the_name() {
     assert!(message.contains(".precision-kept"), "{message}");
     assert!(!message.contains("has the name"), "{message}");
 }
+
+#[cfg(windows)]
+#[test]
+fn a_choice_that_stops_at_a_later_file_still_names_the_versions_it_kept() {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    const SECOND: u64 = 0x2000;
+    /// Sharing of a handle that lets others read, and neither write nor delete.
+    const SHARE_READ: u32 = 0x0001;
+
+    let mut project = Project::new();
+    project.journal = project.journal.with_cut_hook(Arc::new(CutAt::new(
+        JOURNAL_COMMITTED_BEFORE_MATERIALIZATION,
+    )));
+    project
+        .journal
+        .append(&assert_request(&[
+            name_claim(ADDRESS, "first", SourceClass::HumanDecision),
+            name_claim(SECOND, "second", SourceClass::HumanDecision),
+        ]))
+        .unwrap_err();
+    let project = project.reopened();
+    let (first, second) = (project.file_of(ADDRESS), project.file_of(SECOND));
+    for path in [&first, &second] {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, OUTSIDE_BYTES).unwrap();
+    }
+    let review = project.journal.pending_divergence(None).unwrap().unwrap();
+    let held = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(SHARE_READ)
+        .open(&second)
+        .unwrap();
+
+    let error = project
+        .journal
+        .resolve_divergence(
+            review.identity(),
+            DivergenceChoice::KeepRecorded,
+            None,
+            &record("cli", "operator", None),
+        )
+        .unwrap_err();
+
+    drop(held);
+    let kept = beside(&first, ".precision-kept");
+    assert_eq!(fs::read(&kept).unwrap(), OUTSIDE_BYTES);
+    let message = chain(&error);
+    let name = kept.file_name().unwrap().to_str().unwrap();
+    assert!(message.contains(name), "{message}");
+}
