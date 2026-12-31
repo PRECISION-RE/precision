@@ -412,9 +412,11 @@ impl<S: Store> Journal<S> {
             }
             // A removal gives nothing to a new file.
             if changed.after != ContentDigest::of(&[]) {
-                let path = self.path_of(changed.file);
-                check_replaceable(&path)
-                    .map_err(|source| JournalError::Unreplaceable { path, source })?;
+                let path = self.path_of(changed.file)?;
+                check_replaceable(&path).map_err(|source| JournalError::Unreplaceable {
+                    path: path.to_path_buf(),
+                    source,
+                })?;
             }
         }
         Ok(())

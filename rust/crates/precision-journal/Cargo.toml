@@ -34,6 +34,7 @@ precision-decimal-integer.workspace = true
 precision-decoder.workspace = true
 precision-error-cause.workspace = true
 precision-journal-model.workspace = true
+precision-no-follow.workspace = true
 precision-loader.workspace = true
 precision-msvc.workspace = true
 precision-pass-host.workspace = true

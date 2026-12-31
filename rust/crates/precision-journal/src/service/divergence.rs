@@ -133,7 +133,7 @@ impl<S: Store> Journal<S> {
         let mut files = Vec::new();
         for image in self.post_images(entry)? {
             let after = digest(image.bytes.as_deref());
-            let path = self.path_of(image.file);
+            let path = self.path_of(image.file)?;
             let tree = read_recovered_file(
                 &path,
                 &self.bounds,

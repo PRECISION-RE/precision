@@ -3688,6 +3688,7 @@ dependencies = [
  "precision-loader",
  "precision-loader-object",
  "precision-msvc",
+ "precision-no-follow",
  "precision-pass-host",
  "precision-project-format",
  "precision-reproducibility",

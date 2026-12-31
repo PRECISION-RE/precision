@@ -1,6 +1,7 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
+use precision_no_follow::{Held, LookError};
 use precision_project_format::constants::PATH_SEPARATOR;
 use precision_project_format::{
     EntityPath, EvidencePath, FileChange, FileChangeError, HeldFileWait, ProjectFile, ReadError,
@@ -27,11 +28,34 @@ pub(super) struct PostImage {
 }
 
 impl<S: Store> Journal<S> {
-    /// The path of `file` under the root of the project.
-    pub(super) fn path_of(&self, file: ProjectFile) -> PathBuf {
-        file.relative_path()
-            .split(PATH_SEPARATOR)
-            .fold(self.root.clone(), |path, component| path.join(component))
+    /// The path of `file` under the root of the project, with no link on its way.
+    ///
+    /// Each read and each write of the journal takes its path from here or from [`Self::path_to_write`].
+    /// The folders of the path are held while the returned value lives.
+    pub(super) fn path_of(&self, file: ProjectFile) -> Result<Held, JournalError> {
+        precision_no_follow::hold(&self.root, Self::relative_of(file))
+            .map_err(|error| Self::look_failure(&self.root, error))
+    }
+
+    /// [`Self::path_of`] for a file that is about to be written: the folders it misses are made and held too.
+    fn path_to_write(&self, file: ProjectFile) -> Result<Held, JournalError> {
+        precision_no_follow::hold_for_writing(&self.root, Self::relative_of(file))
+            .map_err(|error| Self::look_failure(&self.root, error))
+    }
+
+    fn relative_of(file: ProjectFile) -> PathBuf {
+        file.relative_path().split(PATH_SEPARATOR).collect()
+    }
+
+    /// The failure of a look at a way of the project.
+    pub(super) fn look_failure(root: &Path, error: LookError) -> JournalError {
+        match error {
+            LookError::Linked(refused) => JournalError::Linked(refused),
+            LookError::Io { path, source } => JournalError::PhysicalFileRead {
+                path: root.join(path),
+                source: ReadError::Io(source),
+            },
+        }
     }
 
     /// Writes the post-image of every file of `entry` into the tree, one file at a time, waiting within `wait`.
@@ -64,7 +88,10 @@ impl<S: Store> Journal<S> {
         reviewed: Option<&DivergedFile>,
         wait: &mut HeldFileWait,
     ) -> Result<Option<PathBuf>, JournalError> {
-        let path = self.path_of(image.file);
+        let path = match image.bytes {
+            Some(_) => self.path_to_write(image.file)?,
+            None => self.path_of(image.file)?,
+        };
         let digest = |bytes: Option<&[u8]>| ContentDigest::of(bytes.unwrap_or_default());
         let after = digest(image.bytes.as_deref());
         let change = match reviewed {
@@ -76,7 +103,8 @@ impl<S: Store> Journal<S> {
                 wait,
             ),
             None => change_file_over(&path, image.bytes.as_deref(), &self.bounds, wait, |found| {
-                [image.before, after].contains(&digest(found))
+                // Asked again here, after the new file is staged and before it takes the name.
+                self.path_of(image.file).is_ok() && [image.before, after].contains(&digest(found))
             }),
         }
         .map_err(|failure| Self::change_failure(sequence, &path, failure))?;
@@ -84,14 +112,18 @@ impl<S: Store> Journal<S> {
             FileChange::Made | FileChange::Unneeded => Ok(None),
             FileChange::Preserved { kept } => Ok(Some(kept)),
             FileChange::Refused(_) if reviewed.is_some() => Err(JournalError::DivergenceChanged),
-            FileChange::Refused(found) => Err(RecoveryConflict::FileDiverged {
-                sequence,
-                file: image.file,
-                expected_before: image.before,
-                expected_after: after,
-                found: found.as_deref().map(ContentDigest::of),
+            FileChange::Refused(found) => {
+                // A link that appeared is the reason, not the content it leads to.
+                self.path_of(image.file)?;
+                Err(RecoveryConflict::FileDiverged {
+                    sequence,
+                    file: image.file,
+                    expected_before: image.before,
+                    expected_after: after,
+                    found: found.as_deref().map(ContentDigest::of),
+                }
+                .into())
             }
-            .into()),
             FileChange::SetAside { kept } => {
                 Err(Self::version_kept(sequence, image.file, &path, kept))
             }
@@ -147,7 +179,7 @@ impl<S: Store> Journal<S> {
         [before, after]: [ContentDigest; 2],
         wait: &mut HeldFileWait,
     ) -> Result<(), JournalError> {
-        let path = self.path_of(file);
+        let path = self.path_of(file)?;
         let digest = |bytes: Option<&[u8]>| ContentDigest::of(bytes.unwrap_or_default());
         let kept = settle_set_aside(
             &path,
@@ -178,7 +210,7 @@ impl<S: Store> Journal<S> {
 
     /// Digest of the bytes of `file` in the tree; a file that does not exist digests as no byte.
     pub(super) fn disk_digest(&self, file: ProjectFile) -> Result<ContentDigest, JournalError> {
-        let path = self.path_of(file);
+        let path = self.path_of(file)?;
         let bytes = self.read_physical_file(&path)?;
         Ok(ContentDigest::of(bytes.as_deref().unwrap_or_default()))
     }
@@ -189,7 +221,7 @@ impl<S: Store> Journal<S> {
         file: ProjectFile,
         wait: &mut HeldFileWait,
     ) -> Result<Option<Vec<u8>>, JournalError> {
-        let path = self.path_of(file);
+        let path = self.path_of(file)?;
         Self::present(read_held_file(&path, &self.bounds, wait), &path)
     }
 

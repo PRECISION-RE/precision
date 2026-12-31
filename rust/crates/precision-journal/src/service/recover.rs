@@ -119,12 +119,14 @@ impl<S: Store> Journal<S> {
         }
         checked?;
         let _turn = Self::lock(&self.sequencer);
-        let project = self.root.join(PROJECT_DIRECTORY);
+        let project = precision_no_follow::hold(&self.root, PROJECT_DIRECTORY)
+            .map_err(|error| Self::look_failure(&self.root, error))?;
         let leftovers =
             remove_leftovers(&project).map_err(|source| JournalError::LeftoverRemoval {
-                path: project,
+                path: project.to_path_buf(),
                 source,
             })?;
+        drop(project);
         let mut wait = HeldFileWait::default();
         let (materialized, last) = {
             let reader = self.store.read()?;

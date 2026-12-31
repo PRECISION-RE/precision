@@ -12,7 +12,7 @@ fn an_evidence_file_holding_other_bytes_refuses_an_entry_before_it_is_committed(
     let (_directory, journal) = crate::derived::test_project();
     let added = EvidenceChange::added(&StoredEvidence::of_bytes(b"the evidence\n".to_vec()));
     let file = ProjectFile::Evidence(EvidencePath::for_address(added.address()));
-    let path = journal.path_of(file);
+    let path = journal.path_of(file).unwrap().to_path_buf();
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(&path, OTHER_BYTES).unwrap();
     let entry = JournalEntry::builder()

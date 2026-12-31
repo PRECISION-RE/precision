@@ -484,6 +484,9 @@ pub enum JournalError {
         #[source]
         source: precision_error_cause::Cause<Box<JournalError>>,
     },
+    /// A link stands where a file or a folder of the tree belongs.
+    #[error("a file of the project is neither read nor written through a link")]
+    Linked(#[source] precision_no_follow::LinkRefused),
     /// A file of the tree could not be written.
     #[error("the entry {sequence} could not be written to {path}")]
     Materialization {
