@@ -3,7 +3,9 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use precision_project_format::{HeldFileWait, remove_leftovers, settle_set_aside};
+use precision_project_format::{
+    HeldFileWait, read_recovered_file, remove_leftovers, settle_set_aside,
+};
 use precision_resource_bounds::ResourceBounds;
 
 use super::constants::{ENTITY_FILE_NAME, ORIGINAL_BYTES, REPLACEMENT_BYTES};
@@ -229,4 +231,57 @@ fn a_backup_without_its_proposal_is_a_removal_made_after_the_publication() {
 
     assert!(!path.exists());
     assert!(!exchanged.exists());
+}
+
+#[test]
+fn a_restoration_stopped_with_its_name_vacant_is_finished() {
+    for source in [".precision-exchanged", ".precision-aside"] {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join(ENTITY_FILE_NAME);
+        // The written content left the name, and the version that goes back has not taken it.
+        fs::write(beside(&path, ".precision-aside-back"), REPLACEMENT_BYTES).unwrap();
+        fs::write(beside(&path, source), OUTSIDE_BYTES).unwrap();
+
+        assert_eq!(settle(&path), None, "{source}");
+
+        assert_eq!(fs::read(&path).unwrap(), OUTSIDE_BYTES, "{source}");
+        assert_eq!(files(root.path()), 1);
+    }
+}
+
+#[test]
+fn a_restoration_stopped_over_a_newer_save_gives_the_newest_the_name_and_keeps_both() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join(ENTITY_FILE_NAME);
+    fs::write(beside(&path, ".precision-aside-back"), THIRD_BYTES).unwrap();
+    fs::write(beside(&path, ".precision-exchanged"), OUTSIDE_BYTES).unwrap();
+
+    let kept = settle(&path).unwrap();
+
+    assert_eq!(fs::read(&path).unwrap(), THIRD_BYTES);
+    assert_eq!(fs::read(kept).unwrap(), OUTSIDE_BYTES);
+    assert_eq!(files(root.path()), 2);
+}
+
+#[test]
+fn a_restoration_stopped_before_its_exchange_is_shown_and_finished() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join(ENTITY_FILE_NAME);
+    fs::write(&path, REPLACEMENT_BYTES).unwrap();
+    fs::write(beside(&path, ".precision-aside-back"), OUTSIDE_BYTES).unwrap();
+
+    let shown = read_recovered_file(
+        &path,
+        &ResourceBounds::default(),
+        &mut HeldFileWait::default(),
+        |found| found == Some(ORIGINAL_BYTES),
+        |found| found == Some(REPLACEMENT_BYTES),
+    )
+    .unwrap();
+
+    assert_eq!(shown.as_deref(), Some(OUTSIDE_BYTES));
+    assert_eq!(fs::read(&path).unwrap(), REPLACEMENT_BYTES);
+    assert_eq!(settle(&path), None);
+    assert_eq!(fs::read(&path).unwrap(), OUTSIDE_BYTES);
+    assert_eq!(files(root.path()), 1);
 }

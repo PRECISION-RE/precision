@@ -64,7 +64,37 @@ pub(super) fn preview(
     wait: &mut HeldFileWait,
 ) -> Result<Option<Vec<u8>>, FileChangeError> {
     let mut current = read_present(target, bounds, wait)?;
-    for (spare, replacement) in [(exchanged_of(target), true), (aside_of(target), false)] {
+    let spares = [(exchanged_of(target), true), (aside_of(target), false)];
+    // The same order as settlement: a stopped restoration first.
+    let mut finished = None;
+    let back = Displaced::inspection_path(&beside(target, ASIDE_BACK_SUFFIX))?;
+    if metadata(&back)?.is_some_and(|entry| entry.is_file())
+        && let Some(saved) = read_present(&back, bounds, wait)?
+    {
+        let mut source = None;
+        for (spare, _) in &spares {
+            let path = Displaced::inspection_path(spare)?;
+            if present(&path)? {
+                source = Some((spare, path));
+                break;
+            }
+        }
+        match (&current, source) {
+            (None, Some((spare, path))) if judge.may_go(&saved) => {
+                current = read_present(&path, bounds, wait)?;
+                finished = Some(spare.clone());
+            }
+            (None, Some(_)) => current = Some(saved),
+            (Some(bytes), None) if (judge.wrote)(Some(bytes)) && !judge.may_go(&saved) => {
+                current = Some(saved);
+            }
+            _ => {}
+        }
+    }
+    for (spare, replacement) in spares {
+        if finished.as_ref() == Some(&spare) {
+            continue;
+        }
         let path = Displaced::inspection_path(&spare)?;
         if !metadata(&path)?.is_some_and(|entry| entry.is_file()) {
             continue;
@@ -108,15 +138,14 @@ pub(super) fn settle(
     bounds: &ResourceBounds,
     wait: &mut HeldFileWait,
 ) -> Result<Option<PathBuf>, FileChangeError> {
-    // A restoration interrupted between its two moves can leave both names occupied.
-    // Free its backup first, otherwise trying to restore again will always find that name taken.
+    // A stopped restoration is looked at first: its backup is the only sign of it.
+    // The backup also goes first, otherwise trying to restore again would always find that name taken.
     let reservation = Displaced::existing(&beside(target, ASIDE_BACK_SUFFIX))?;
     if let Some(kept) = settle_probe(&reservation, target, judge, bounds, wait)? {
         return Ok(Some(kept));
     }
-    let back = reservation.path();
-    if is_link(back)? || unaccepted(back, |bytes| judge.may_go(bytes), bounds, wait)?.is_some() {
-        return keep(back, target).map(Some);
+    if let Some(kept) = settle_restoration(reservation.path(), target, judge, bounds, wait)? {
+        return Ok(Some(kept));
     }
     drop(reservation);
     if let Some(kept) = settle_replacement(target, judge, bounds, wait)? {
@@ -141,6 +170,57 @@ pub(super) fn settle(
         FileChange::SetAside { kept } => Ok(Some(kept)),
         _ => Ok(None),
     }
+}
+
+/// Finishes a restoration that stopped, from what its backup `back` holds.
+///
+/// The backup receives what the name held when the version that goes back takes it.
+/// The spare name that version waited under is vacant once it has the name.
+fn settle_restoration(
+    back: &Path,
+    target: &Path,
+    judge: Judge<'_>,
+    bounds: &ResourceBounds,
+    wait: &mut HeldFileWait,
+) -> Result<Option<PathBuf>, FileChangeError> {
+    if is_link(back)? {
+        return keep(back, target).map(Some);
+    }
+    let Some(saved) = read_present(back, bounds, wait)? else {
+        return Ok(None);
+    };
+    let mut source = None;
+    for spare in [exchanged_of(target), aside_of(target)] {
+        let slot = Displaced::existing(&spare)?;
+        if present(slot.path())? {
+            source = Some(slot);
+            break;
+        }
+    }
+    match (present(target)?, source) {
+        // Stopped with the name vacant. A save made just before the restoration is the newest version.
+        (false, Some(source)) => {
+            let version = if judge.may_go(&saved) {
+                source.path()
+            } else {
+                back
+            };
+            restore(version, target, wait)?;
+        }
+        // Stopped before the backup and the name exchanged: the version that waits in the backup goes back
+        // where it came from, and is judged like one a change has just set aside.
+        (true, None) if !judge.may_go(&saved) => {
+            let current = read_present(target, bounds, wait)?;
+            if (judge.wrote)(current.as_deref()) {
+                restore(back, &exchanged_of(target), wait)?;
+            }
+        }
+        _ => {}
+    }
+    if present(back)? && unaccepted(back, |bytes| judge.may_go(bytes), bounds, wait)?.is_some() {
+        return keep(back, target).map(Some);
+    }
+    Ok(None)
 }
 
 /// Gives the vacant name `target` to the file at `from`, once a program that holds it lets go within `wait`.
