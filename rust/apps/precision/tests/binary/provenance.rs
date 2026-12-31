@@ -85,8 +85,14 @@ async fn production_copy_restart_and_server_identity_control_cache_reuse() {
         analyze(&project, &alternate, &input, "cache hit accepted"),
         fresh
     );
+    // A build without marker has the digest of its executable: its own report, never one of a package.
     let raw = Path::new(env!("CARGO_BIN_EXE_precision"));
-    assert_eq!(analyze(&project, raw, &input, "completed uncached"), fresh);
+    assert_eq!(analyze(&project, raw, &input, "outcome=Stored"), fresh);
+    assert_eq!(analyze(&project, raw, &input, "cache hit accepted"), fresh);
+    assert_eq!(
+        analyze(&project, &copied, &input, "cache hit accepted"),
+        fresh
+    );
 
     let direct_mcp = McpSession::start(&project, &[]).await;
     let by_tool = direct_mcp

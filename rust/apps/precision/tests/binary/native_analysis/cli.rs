@@ -7,20 +7,28 @@ use super::support::{
 use crate::support::{BinaryProject, DaemonProcess, stderr, supplied_executable};
 
 #[test]
-fn raw_cli_status_is_coherent_and_native_production_cannot_fabricate_authority() {
+fn a_build_made_by_cargo_alone_publishes_native_claims_and_selects_none() {
     let project = BinaryProject::new();
-    let input = project.load_small_image();
+    let input = project.load_image(
+        "import-thunks.exe",
+        &precision_fixtures::import_thunk_image(),
+    );
     let before = status(&project, "direct");
-    let output = project.run(&command_arguments(
+    let produced: wire::ProduceNativeAnalysisResponse = invoke(
+        &project,
         "direct",
         "produce-native-analysis",
         &parameter_arguments(&input, PRODUCED_MINIMUM_STRING_CHARACTERS),
-    ));
-    assert!(!output.status.success());
-    assert_eq!(output.stdout, [] as [u8; 0]);
-    assert_ne!(stderr(&output), "");
+    );
+    assert_publication(&produced.result, &input);
     let after = status(&project, "direct");
-    assert_eq!(before, after);
+    assert_ne!(before, after);
+    assert_eq!(after.selected, []);
+    assert_eq!(after.namespaces.len(), 1);
+    assert_eq!(
+        after.namespaces[0].namespace_id,
+        produced.result.namespace_id
+    );
     let empty: wire::RecomputeSelectedAnalysisResponse =
         invoke(&project, "direct", "recompute-selected-analysis", &[]);
     assert_eq!(empty.results, []);
