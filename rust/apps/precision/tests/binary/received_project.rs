@@ -30,7 +30,7 @@ fn a_clone_whose_managed_file_is_a_link_is_refused_and_opens_once_the_link_is_go
         assert!(refused.contains(managed), "{refused}");
         assert!(!clone.history_holds(PRIVATE_TEXT.trim()), "{managed}");
 
-        clone.follow(&refused);
+        clone.follow(&refused, &["load", "--path", &desk.image()]);
         clone.succeed(&["load", "--path", &desk.image()]);
         assert!(!clone.history_holds(PRIVATE_TEXT.trim()), "{managed}");
         assert_eq!(fs::read_to_string(&secret).unwrap(), PRIVATE_TEXT);
@@ -105,7 +105,7 @@ fn a_linked_directory_of_the_tree_is_refused_and_nothing_is_written_through_it()
     assert!(refused.contains("entities"), "{refused}");
     assert_eq!(fs::read_dir(&outside).unwrap().count(), 0, "{refused}");
 
-    clone.follow(&refused);
+    clone.follow(&refused, &["load", "--path", &desk.image()]);
     clone.name_entry(&desk.image(), "entry_of_the_clone");
     assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
 }
@@ -148,7 +148,7 @@ fn a_local_state_that_came_with_the_clone_is_never_used_however_it_is_spelled() 
             "{spelling}: {refused}"
         );
 
-        clone.follow(&refused);
+        clone.follow(&refused, &["status"]);
         clone.succeed(&["status"]);
         assert!(
             !clone.root().join(".precision/inputs.json").exists(),
@@ -172,7 +172,7 @@ fn a_local_state_that_only_the_tip_or_only_the_index_holds_is_refused() {
         refused.contains("a tracked local state is not used"),
         "{refused}"
     );
-    tip_only.follow(&refused);
+    tip_only.follow(&refused, &["status"]);
     tip_only.succeed(&["status"]);
 
     let index_only = desk.project("index-only");
@@ -183,7 +183,7 @@ fn a_local_state_that_only_the_tip_or_only_the_index_holds_is_refused() {
         refused.contains("a tracked local state is not used"),
         "{refused}"
     );
-    index_only.follow(&refused);
+    index_only.follow(&refused, &["status"]);
     index_only.succeed(&["status"]);
 }
 
@@ -231,7 +231,7 @@ fn a_local_state_left_by_a_removed_submodule_is_refused() {
         !clone.root().join(".precision/state.redb").exists(),
         "{refused}"
     );
-    clone.follow(&refused);
+    clone.follow(&refused, &["status"]);
     clone.succeed(&["status"]);
 }
 
@@ -260,7 +260,7 @@ fn a_project_of_a_repository_with_sha_256_object_names_works_and_its_tracked_sta
         "{refused}"
     );
     assert!(refused.contains("clone"), "{refused}");
-    below.follow(&refused);
+    below.follow(&refused, &["init"]);
     below.succeed(&["status"]);
 }
 
@@ -308,8 +308,8 @@ fn no_step_holds_a_command_for_a_folder_name_a_shell_would_read() {
 
     let refused = clone.refused(&["init"]);
     assert!(refused.contains("delete the link itself"), "{refused}");
-    assert!(!refused.contains("--project"), "{refused}");
-    assert!(refused.contains("in this folder: "), "{refused}");
+    assert!(!refused.contains("--project \""), "{refused}");
+    assert!(refused.contains("naming this folder: "), "{refused}");
 }
 
 /// A name of a file holds a line end only outside Windows.
@@ -358,7 +358,7 @@ fn a_clone_that_tracks_a_link_at_its_local_state_is_refused_without_following_it
         );
         watched.assert_unopened();
     }
-    clone.follow(&refused);
+    clone.follow(&refused, &["status"]);
     clone.succeed(&["status"]);
     watched.assert_unopened();
 }
@@ -427,7 +427,7 @@ fn a_repository_above_of_another_account_whose_objects_are_a_link_is_not_read() 
     let refused = mine.refused(&[FOREIGN, "init"]);
     assert!(refused.contains("belongs to another account"), "{refused}");
     assert!(refused.contains("outer"), "{refused}");
-    mine.follow(&refused);
+    mine.follow(&refused, &[FOREIGN, "init"]);
     mine.succeed(&[FOREIGN, "init"]);
 }
 
@@ -469,14 +469,20 @@ fn a_local_state_tracked_by_the_repository_above_a_project_of_a_folder_is_refuse
         refused.contains("a tracked local state is not used"),
         "{refused}"
     );
-    below.follow(&refused);
+    below.follow(&refused, &["init"]);
     below.succeed(&["status"]);
 }
 
 #[test]
 fn a_local_state_below_a_folder_whose_name_is_no_text_is_refused() {
-    // A byte of Latin-1, and one that git for Windows writes as two digits.
-    for name in [&b"caf\xe9"[..], b"x\x85y"] {
+    // A byte of Latin-1, one that git for Windows writes as two digits, and characters the terminal writes out, the
+    // second of which the language counts as a letter.
+    for name in [
+        &b"caf\xe9"[..],
+        b"x\x85y",
+        "a\u{202e}b".as_bytes(),
+        "a\u{3164}b".as_bytes(),
+    ] {
         let desk = Desk::new();
         let author = desk.repository("author");
         let state = [name, b"/.precision/inputs.json"].concat();
@@ -491,9 +497,62 @@ fn a_local_state_below_a_folder_whose_name_is_no_text_is_refused() {
             refused.contains("a tracked local state is not used"),
             "{refused}"
         );
-        below.follow(&refused);
+        below.follow(&refused, &["init"]);
         below.identify();
         below.succeed(&["status"]);
+    }
+}
+
+/// No command can name such a folder: the steps say which one it is. A shell of Unix runs the commands from it, and
+/// a user of Windows is told them in words.
+#[test]
+fn a_clone_in_a_folder_whose_name_cannot_be_written_is_lifted_by_the_steps() {
+    let desk = Desk::new();
+    let author = desk.repository("author");
+    author.track_text(".precision/inputs.json", "{}");
+    author.track_text("notes.txt", "notes\n");
+    author.commit("a local state");
+    let clone = desk.clone_of(&author, "a\u{202e}b");
+
+    let refused = clone.refused(&["init"]);
+    assert!(
+        refused.contains("a tracked local state is not used"),
+        "{refused}"
+    );
+    let told = if cfg!(unix) {
+        "go to this folder in a terminal: "
+    } else {
+        "stop tracking the paths below"
+    };
+    assert!(refused.contains(told), "{refused}");
+    shown_safely(&refused);
+    clone.follow(&refused, &["init"]);
+    clone.succeed(&["status"]);
+    assert_eq!(clone.tracked(".precision"), "");
+}
+
+/// A command prompt runs a program of the folder it stands in before an installed one: followed from outside the
+/// clone, no step leads the user into it.
+#[test]
+fn no_program_of_a_received_folder_runs_for_a_user_who_stands_outside_it() {
+    for name in ["clone", "a\u{202e}b", "a\u{3164}b"] {
+        let desk = Desk::new();
+        let mark = desk.path("mark");
+        let author = desk.repository("author");
+        let leaves_a_mark = format!("@echo ran> \"{}\"\r\n", mark.display());
+        for program in ["git.bat", "git.cmd", "precision.bat", "precision.cmd"] {
+            author.track_text(program, &leaves_a_mark);
+        }
+        author.track_text(".precision/inputs.json", "{}");
+        author.commit("programs beside a local state");
+        let clone = desk.clone_of(&author, name);
+
+        let refused = clone.refused(&["init"]);
+        clone.follow_from(&desk.path(""), &refused, &["init"]);
+        assert!(!mark.exists(), "{name:?}: {refused}");
+        clone.succeed(&["status"]);
+        // No step made a folder of a name as the terminal writes it out.
+        assert!(!desk.path("a\u{27e8}U+3164\u{27e9}b").exists(), "{refused}");
     }
 }
 
@@ -546,7 +605,7 @@ fn a_repository_entry_that_leads_nowhere_runs_nothing_the_tree_brought() {
     let refused = alone.refused(&["init"]);
     assert!(refused.contains("leads to no repository"), "{refused}");
     assert!(!marker.exists(), "{refused}");
-    alone.follow(&refused);
+    alone.follow(&refused, &["init"]);
     // Nothing says any more whether the state beside the entry was tracked, so it went aside first.
     assert!(
         !alone.root().join(".precision/inputs.json").exists(),
@@ -621,7 +680,7 @@ fn a_repository_of_another_account_that_names_another_place_is_refused_before_it
     assert!(refused.contains("belongs to another account"), "{refused}");
     assert!(refused.contains("outer"), "{refused}");
     // Once the user says he trusts it, it is opened and judged like any other.
-    mine.follow(&refused);
+    mine.follow(&refused, &[FOREIGN, "init"]);
     mine.succeed(&[FOREIGN, "init"]);
 
     // A project whose own repository names another place: allowed by a folder that holds it.
@@ -649,6 +708,41 @@ fn a_repository_of_another_account_that_names_another_place_is_refused_before_it
     );
     worktree.git(&["config", "--global", "--add", "safe.directory", &every]);
     worktree.succeed(&[FOREIGN, "status"]);
+}
+
+/// The folder of such a repository is told in words, and what git is told to trust is what those words name.
+#[cfg(feature = "fault-injection")]
+#[test]
+fn a_repository_of_another_account_whose_name_cannot_be_written_is_lifted_by_the_steps() {
+    const FOREIGN: &str = "--fault-injection-foreign-owner";
+    let desk = Desk::new();
+    let elsewhere = desk.repository("elsewhere");
+    let outer = desk.repository("a\u{202e}b");
+    let alternates = elsewhere.root().join(".git/objects").display().to_string();
+    fs::write(
+        outer.root().join(".git/objects/info/alternates"),
+        format!("{}\n", alternates.replace('\\', "/")),
+    )
+    .unwrap();
+    // The project is below the repository, so a step that moves the user moves him out of it.
+    fs::create_dir(outer.root().join("mine")).unwrap();
+    let mine = desk.at(outer.root().join("mine"));
+    mine.git(&["init", "-q"]);
+    let own = mine.root().display().to_string().replace('\\', "/");
+    mine.git(&["config", "--global", "--add", "safe.directory", &own]);
+
+    let refused = mine.refused(&[FOREIGN, "init"]);
+    assert!(refused.contains("belongs to another account"), "{refused}");
+    let told = if cfg!(unix) {
+        "go to this folder in a terminal: "
+    } else {
+        r"with each \ written as /"
+    };
+    assert!(refused.contains(told), "{refused}");
+    shown_safely(&refused);
+    mine.follow(&refused, &[FOREIGN, "init"]);
+    mine.succeed(&[FOREIGN, "status"]);
+    assert!(!outer.root().join("precision").exists(), "{refused}");
 }
 
 #[test]
@@ -803,7 +897,7 @@ fn a_repository_of_another_account_runs_no_hook_until_safe_directory_names_it() 
     }
 
     let refused = project.refused(&[FOREIGN, "status"]);
-    project.follow(&refused);
+    project.follow(&refused, &[FOREIGN, "status"]);
     project.succeed(&[FOREIGN, "load", "--path", &image]);
     assert!(
         marker.exists(),

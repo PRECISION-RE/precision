@@ -8,10 +8,12 @@ mod checkpoint_notice;
 mod diagnostics;
 mod report;
 mod shown;
+mod written_path;
 
 pub(crate) use checkpoint_notice::CheckpointNotice;
 pub(crate) use diagnostics::Diagnostics;
 pub(crate) use report::{Lines, Report};
+pub(crate) use written_path::{exactly, written};
 
 /// Writes the local recovery record directly so a binary file needs no second copy as JSON.
 pub(crate) fn recovery(

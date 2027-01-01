@@ -51,7 +51,7 @@ fn a_directory_that_is_not_a_project_says_how_to_make_it_one() {
 
     assert!(!output.status.success());
     assert!(
-        stderr(&output).contains("run `precision init` there first"),
+        stderr(&output).contains("run `precision init` for it first"),
         "{}",
         stderr(&output)
     );

@@ -14,6 +14,7 @@ use precision_version_control::VersionControlError;
 use thiserror::Error;
 
 use super::{MergeStage, address_remedy, received_remedy};
+use crate::output::written;
 
 const DAEMON_UNAVAILABLE: &str = "the daemon of the project cannot be used";
 
@@ -45,7 +46,10 @@ pub(crate) enum ApplicationError {
     #[error("the model is refused")]
     ModelRefused(#[source] TextValueError),
     /// The directory is not a Precision project.
-    #[error("{} is not a Precision project: run `precision init` there first", path.display())]
+    #[error(
+        "{} is not a Precision project: run `precision init` for it first, naming it with --project",
+        written(path)
+    )]
     NotAProject {
         /// The directory.
         path: PathBuf,

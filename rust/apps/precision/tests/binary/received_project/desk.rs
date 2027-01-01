@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 
 use precision_fixtures::{SMALL_IMAGE_TEXT_ADDRESS, small_image};
+use precision_visible_text::visible_on_one_line;
 
 /// Characters a line of the terminal may hold: the bound of the product and the words around it.
 const LONGEST_LINE: usize = 4200;
@@ -285,6 +286,13 @@ impl Project<'_> {
     }
 
     fn command(&self, arguments: &[&str]) -> Command {
+        let mut command = self.product();
+        command.arg("--project").arg(&self.root).args(arguments);
+        command
+    }
+
+    /// The binary in the environment of the test, no project named.
+    fn product(&self) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_precision"));
         command.env_clear();
         for variable in [
@@ -309,10 +317,7 @@ impl Project<'_> {
                 self.desk.path("configuration.toml"),
             )
             .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env("GIT_CONFIG_GLOBAL", self.desk.path("gitconfig"))
-            .arg("--project")
-            .arg(&self.root)
-            .args(arguments);
+            .env("GIT_CONFIG_GLOBAL", self.desk.path("gitconfig"));
         command
     }
 
@@ -557,8 +562,14 @@ impl Project<'_> {
         Daemon(child)
     }
 
-    /// Does what the refusal says, step by step and word for word. A step it cannot do fails the test.
-    pub(super) fn follow(&self, refusal: &str) {
+    /// Does what the refusal of `arguments` says, step by step and word for word. A step it cannot do fails the
+    /// test. The user who met the refusal stands in his project until a step sends him elsewhere.
+    pub(super) fn follow(&self, refusal: &str, arguments: &[&str]) {
+        self.follow_from(&self.root, refusal, arguments);
+    }
+
+    /// [`Self::follow`] for a user who stands in `folder` when he reads the refusal.
+    pub(super) fn follow_from(&self, folder: &Path, refusal: &str, arguments: &[&str]) {
         let mut lines = refusal
             .lines()
             .skip_while(|line| !line.starts_with("  remedy: "));
@@ -568,41 +579,137 @@ impl Project<'_> {
                 .take_while(|line| line.starts_with("    "))
                 .map(str::trim),
         );
+        let mut terminal = Terminal {
+            folder: folder.to_path_buf(),
+            start: folder.to_path_buf(),
+            arguments,
+            untracking: None,
+        };
         for step in steps {
-            self.follow_step(step);
+            self.follow_step(step, &mut terminal);
         }
     }
 
-    fn follow_step(&self, step: &str) {
-        if let Some(path) = step.strip_prefix("delete the link itself, not what it leads to: ") {
-            delete_link(Path::new(path));
-        } else if let Some(command) = step.strip_prefix("then run: precision --project \"") {
-            let root = command.strip_suffix("\" init").expect(step);
-            self.desk.at(PathBuf::from(root)).succeed(&["init"]);
-        } else if let Some(path) = step
-            .strip_prefix("set this folder aside, and keep it until you know whether it is yours: ")
-            .or_else(|| step.strip_prefix("set this aside, and keep it: "))
+    fn follow_step(&self, step: &str, terminal: &mut Terminal<'_>) {
+        let after = |prefix: &str| step.strip_prefix(prefix);
+        if let Some(path) = after("path: ") {
+            self.untrack(path, terminal);
+            return;
+        }
+        if let Some(repository) = terminal.untracking.take() {
+            self.commit_the_removal(&repository);
+        }
+        if let Some(place) = after("delete the link itself, not what it leads to: ") {
+            delete_link(&found(place));
+        } else if let Some(line) = after("then run: ") {
+            self.shell(line, &terminal.folder);
+        } else if let Some(place) =
+            after("then run precision init with --project naming this folder: ")
+        {
+            self.desk.at(found(place)).succeed(&["init"]);
+        } else if let Some(place) =
+            after("set this folder aside, and keep it until you know whether it is yours: ")
+                .or_else(|| after("set this aside, and keep it: "))
         {
             let aside = self.desk.moved_aside.get() + 1;
             self.desk.moved_aside.set(aside);
-            fs::rename(path, self.desk.path(&format!("aside-{aside}"))).unwrap();
-        } else if let Some(line) = step
-            .strip_prefix("stop tracking it: ")
-            .or_else(|| step.strip_prefix("then: "))
-            .or_else(|| step.strip_prefix("if you trust what is in it, run: "))
+            fs::rename(found(place), self.desk.path(&format!("aside-{aside}"))).unwrap();
+        } else if let Some(place) = after("go to this folder in a terminal: ") {
+            terminal.folder = found(place);
+        } else if let Some(line) = after("stop tracking it: ")
+            .or_else(|| after("then: "))
+            .or_else(|| after("if you trust what is in it, run: "))
         {
-            self.shell(line);
+            self.shell(line, &terminal.folder);
+        } else if let Some(place) =
+            after("stop tracking the paths below, and commit their removal, in this repository: ")
+        {
+            terminal.untracking = Some(found(place));
+        } else if let Some((_, place)) = step
+            .strip_prefix("if you trust what is in it, add ")
+            .and_then(|words| words.split_once("global git configuration"))
+        {
+            let place = place.split_once(": ").expect(step).1;
+            // The user writes what the words tell him to, and nothing more.
+            let mut directory = found(place).display().to_string();
+            if step.contains(r"with each \ written as /") {
+                directory = directory.replace('\\', "/");
+            }
+            self.git(&["config", "--global", "--add", "safe.directory", &directory]);
+        } else if step == "then run the command again" {
+            self.again(terminal);
+        } else if step == "then go back to where you were, and run the command again" {
+            terminal.folder.clone_from(&terminal.start);
+            self.again(terminal);
         } else {
             assert!(
-                step == "then run the command again"
-                    || step.starts_with("a state you made yourself"),
+                step.starts_with("a state you made yourself"),
                 "a step no user could type: {step}"
             );
         }
     }
 
-    /// Runs one line as the command prompt of the system reads it.
-    fn shell(&self, line: &str) {
+    /// The refused command, typed where the user stands: the project is the folder he is in.
+    fn again(&self, terminal: &Terminal<'_>) {
+        let output = self
+            .product()
+            .current_dir(&terminal.folder)
+            .args(terminal.arguments)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{:?} again in {} failed: {}",
+            terminal.arguments,
+            terminal.folder.display(),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    /// What a user does with his git client for one line of the paths to stop tracking.
+    fn untrack(&self, path: &str, terminal: &Terminal<'_>) {
+        let repository = terminal
+            .untracking
+            .as_deref()
+            .expect("the paths follow the step that names their repository");
+        let patterns = if path.starts_with("every file and folder named .precision") {
+            vec![
+                ":(top,glob,icase)**/.precision/**",
+                ":(top,glob,icase)**/.precision",
+            ]
+        } else {
+            vec![path]
+        };
+        let output = self
+            .desk
+            .git_command(repository)
+            .args(["rm", "-r", "-q", "--cached", "--ignore-unmatch", "--"])
+            .args(patterns)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    fn commit_the_removal(&self, repository: &Path) {
+        let output = self
+            .desk
+            .git_command(repository)
+            .args(["commit", "-q", "-m", "stop tracking the local state"])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stdout)
+        );
+    }
+
+    /// Runs one line as the command prompt of the system reads it, from `folder`, the product and git installed.
+    fn shell(&self, line: &str, folder: &Path) {
         #[cfg(windows)]
         let mut command = {
             use std::os::windows::process::CommandExt;
@@ -617,8 +724,24 @@ impl Project<'_> {
             command.args(["-c", line]);
             command
         };
+        let installed = Path::new(env!("CARGO_BIN_EXE_precision"))
+            .parent()
+            .unwrap()
+            .to_path_buf();
+        let search = std::env::var_os("PATH").unwrap_or_default();
+        let search =
+            std::env::join_paths(std::iter::once(installed).chain(std::env::split_paths(&search)))
+                .unwrap();
         let output = command
-            .current_dir(self.desk.folder.path())
+            .current_dir(folder)
+            .env("PATH", search)
+            // The command prompt as it is installed looks in its own folder first.
+            .env_remove("NoDefaultCurrentDirectoryInExePath")
+            .env("PRECISION_ENDPOINT_DIRECTORY", self.endpoints.path())
+            .env(
+                "PRECISION_CONFIG_FILE",
+                self.desk.path("configuration.toml"),
+            )
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_CONFIG_GLOBAL", self.desk.path("gitconfig"))
             .output()
@@ -630,6 +753,18 @@ impl Project<'_> {
             String::from_utf8_lossy(&output.stderr)
         );
     }
+}
+
+/// The terminal of the user as he follows the steps.
+struct Terminal<'command> {
+    /// The folder it stands in.
+    folder: PathBuf,
+    /// The folder it stood in when the command was refused.
+    start: PathBuf,
+    /// The command that was refused.
+    arguments: &'command [&'command str],
+    /// The repository whose paths he is told to stop tracking, until their removal is committed.
+    untracking: Option<PathBuf>,
 }
 
 impl Daemon {
@@ -645,6 +780,34 @@ impl Drop for Daemon {
             self.0.wait().ok();
         }
     }
+}
+
+/// The entry a step names: a path written out, or the words that say which entry it is from a folder that can be
+/// written, read as a user reads them.
+fn found(place: &str) -> PathBuf {
+    let Some((folder, names)) = place
+        .strip_prefix("from the folder ")
+        .and_then(|words| words.split_once(", through: "))
+    else {
+        return PathBuf::from(place);
+    };
+    names
+        .split(", then in it ")
+        .fold(PathBuf::from(folder), |folder, name| {
+            let Some(read) = name
+                .strip_prefix("the entry whose name reads ")
+                .and_then(|name| name.strip_suffix(" (it cannot be written exactly)"))
+            else {
+                return folder.join(name);
+            };
+            let mut entries = fs::read_dir(&folder)
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name())
+                .filter(|entry| visible_on_one_line(&entry.to_string_lossy()) == read);
+            let entry = entries.next().expect("an entry of that name is there");
+            assert!(entries.next().is_none(), "two entries read alike: {read}");
+            folder.join(entry)
+        })
 }
 
 /// Makes `link` lead to the folder `target`: a junction on Windows, which needs no right, a symbolic link elsewhere.

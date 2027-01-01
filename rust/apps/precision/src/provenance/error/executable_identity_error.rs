@@ -4,6 +4,8 @@ use std::path::PathBuf;
 use precision_bounded_text::TextValueError;
 use thiserror::Error;
 
+use crate::output::written;
+
 #[cfg(windows)]
 use crate::provenance::constants::{ERROR_LOCK_VIOLATION, ERROR_SHARING_VIOLATION};
 
@@ -77,22 +79,22 @@ impl ExecutableIdentityError {
             Self::Open { path, source } | Self::Read { path, source } if is_held(source) => {
                 format!(
                     "close the program that holds {}, {AGAIN}",
-                    path.display()
+                    written(path)
                 )
             }
             Self::Open { path, source } if source.kind() == io::ErrorKind::PermissionDenied => {
                 format!(
                     "give your account read access to {}, {AGAIN}",
-                    path.display()
+                    written(path)
                 )
             }
             Self::Open { path, .. } | Self::Read { path, .. } => {
-                format!("restore a readable file at {}, {AGAIN}", path.display())
+                format!("restore a readable file at {}, {AGAIN}", written(path))
             }
             Self::Empty { path } => {
                 format!(
                     "install or build the program again at {}, {AGAIN}",
-                    path.display()
+                    written(path)
                 )
             }
             Self::Artifact(_) => "report this defect of the program".to_owned(),
@@ -104,8 +106,8 @@ impl ExecutableIdentityError {
             #[cfg(target_os = "linux")]
             Self::Loaded { program, loader } => format!(
                 "run {} directly, not through {}",
-                program.display(),
-                loader.display()
+                written(program),
+                written(loader)
             ),
         }
     }
