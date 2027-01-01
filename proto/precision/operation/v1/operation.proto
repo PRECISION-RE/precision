@@ -2,9 +2,10 @@ syntax = "proto3";
 
 // The task model of the operations that run long.
 //
-// An operation the registry marks as long running is offered as a task: the call returns a task that the client
-// polls, reads the result of, or cancels. The model mirrors the tasks extension of MCP, so the MCP adapter maps a
-// task to its own task type and back without loss.
+// Through MCP, a long running operation returns a task to a client that takes tasks.
+// The daemon follows a request that names a task identifier in its `precision-task` header as that task.
+// The task can be read and cancelled while the request runs.
+// The model mirrors the tasks extension of MCP.
 package precision.operation.v1;
 
 import "buf/validate/validate.proto";
@@ -18,7 +19,8 @@ enum TaskStatus {
   TASK_STATUS_WORKING = 1;
   // The task waits for an answer of its client.
   TASK_STATUS_INPUT_REQUIRED = 2;
-  // The task ended and its result can be read.
+  // The task ended with an answer.
+  // The answer of a task that MCP runs may be a refusal.
   TASK_STATUS_COMPLETED = 3;
   // The task ended with an error.
   TASK_STATUS_FAILED = 4;
@@ -28,7 +30,9 @@ enum TaskStatus {
 
 // A long running operation as the client follows it.
 message Task {
-  // Identifier of the task, given by the daemon.
+  // Identifier of the task: `task-` followed by 32 hexadecimal digits.
+  // The MCP server draws the identifiers of its own tasks.
+  // A client of the daemon names the task of its request in the `precision-task` header.
   string task_id = 1 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT];
   // Where the task stands.
   TaskStatus status = 2;
@@ -38,11 +42,12 @@ message Task {
   string created_at = 4 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT];
   // When the task last changed, as an RFC 3339 text.
   string last_updated_at = 5 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT];
-  // How long the daemon keeps the task after it ended, in milliseconds; absent when it keeps it as long as it can.
+  // How long the task is kept after it ended, in milliseconds; absent when it is kept as long as it can be.
   optional uint32 ttl_ms = 6;
   // How long the client should wait between two polls, in milliseconds.
   optional uint32 poll_interval_ms = 7;
-  // The response of the operation as ProtoJSON text, present once the task completed.
+  // The response of the operation as ProtoJSON text, or its refusal, once a task that keeps it completed.
+  // A task that follows a request of a caller keeps none: that request has the answer.
   optional string result_json = 8 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_MIXED];
 }
 
@@ -64,7 +69,7 @@ message CancelTaskRequest {
   string task_id = 1 [(buf.validate.field).string = {min_len: 1, max_len: 128}];
 }
 
-// The task after the cancellation.
+// The task as it stands once its cancellation was asked for.
 message CancelTaskResponse {
   // The task.
   Task task = 1;
@@ -96,7 +101,7 @@ service TaskService {
     };
   }
 
-  // Cancels a task that has not ended.
+  // Asks for the cancellation of a task that has not ended.
   rpc CancelTask(CancelTaskRequest) returns (CancelTaskResponse) {
     option idempotency_level = IDEMPOTENT;
     option (precision.registry.v1.operation) = {

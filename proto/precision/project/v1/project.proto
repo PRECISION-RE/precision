@@ -40,15 +40,16 @@ enum GitOperation {
 // Asks for a checkpoint of the changes made since the last one.
 message CheckpointRequest {}
 
-// The checkpoint that was made.
+// The last checkpoint the request made.
+// A request makes one checkpoint for each run of entries of one attribution.
 message CheckpointResponse {
-  // Identifier of the commit in the version control of the project, absent when nothing was waiting.
+  // Identifier of the commit of that checkpoint in the version control of the project, absent when none was made.
   optional string revision = 1 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT];
-  // Number of the first entry of the journal the checkpoint covers.
+  // Number of the first entry of the journal that checkpoint covers.
   optional uint64 first_sequence = 2;
-  // Number of the last entry of the journal the checkpoint covers.
+  // Number of the last entry of the journal that checkpoint covers.
   optional uint64 last_sequence = 3;
-  // Git operation in progress that postponed the changes waiting for a checkpoint, absent when none did.
+  // Git operation in progress that postponed the changes still waiting for a checkpoint, absent when none did.
   optional GitOperation postponed_by = 4;
 }
 

@@ -9,7 +9,7 @@ pub enum ReferenceKind {
     TailCall,
     /// Branch to an encoded destination.
     Branch,
-    /// Destination read from a guarded indexed table, or stated as a switch target.
+    /// Destination read from an indexed table whose index is bounded, or stated as a switch target.
     SwitchCase,
     /// Call through an absolute pointer slot.
     CallThroughSlot,

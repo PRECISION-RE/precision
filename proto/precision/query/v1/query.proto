@@ -117,7 +117,7 @@ enum ReferenceKind {
   REFERENCE_KIND_TAIL_CALL = 2;
   // Branch to an encoded destination.
   REFERENCE_KIND_BRANCH = 3;
-  // Destination read from a guarded indexed table, or stated as a switch target.
+  // Destination read from an indexed table whose index is bounded, or stated as a switch target.
   REFERENCE_KIND_SWITCH_CASE = 4;
   // Call through an absolute pointer slot.
   REFERENCE_KIND_CALL_THROUGH_SLOT = 5;
@@ -149,8 +149,8 @@ enum RowSupport {
   ROW_SUPPORT_REPORT_CANDIDATE = 1;
   // Effective claims state it, and none excludes it.
   ROW_SUPPORT_CLAIM = 2;
-  // An effective claim excludes it, and its source outranks that of every statement of it.
-  // The arbitration policy of the project ranks them, whichever fact or stage each claim was decided at.
+  // An effective claim excludes it, and that claim outranks every statement of it.
+  // The project's arbitration policy ranks them by source and evidence, whichever fact or stage each was decided at.
   // A direct call, jump or branch the report decoded is a statement, ranked as the native analysis claims it.
   // An observed or proven target refutes a closed set that leaves it out, unless a human closed the set.
   ROW_SUPPORT_EXCLUDED_BY_CLAIM = 3;
@@ -289,8 +289,8 @@ message ContainingFunctionRequest {
 message ContainingFunction {
   // Entry address in the runtime image.
   uint64 entry = 1;
-  // A report candidate holds it by its blocks, a claim by the coverage it states; contested when claims
-  // disagree on that coverage.
+  // A report candidate holds it by its blocks, a claim by the coverage it states.
+  // A claimed coverage replaces the blocks of the candidate; a contested one keeps them and is marked as such.
   RowSupport support = 2;
   // Claims stating the coverage of the entry.
   repeated string claim_ids = 3 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT];
@@ -298,8 +298,8 @@ message ContainingFunction {
 
 // The functions holding one address; a shared block has several.
 //
-// A file-backed address with no function here is in no block of the report and in no claimed coverage, contested
-// coverage included.
+// A file-backed address with no function here is in no claimed coverage, contested coverage included.
+// A block of the report can hold it only where a claimed coverage replaces the blocks of its function.
 message ContainingFunctionResponse {
   // The stored report the answer was read from.
   precision.analysis.v1.StaticReportCitation report = 1;
@@ -585,6 +585,7 @@ message CodeBlock {
   // Functions holding these instructions, in entry order; several share them, none for code no function holds.
   //
   // A candidate of the report holds an instruction its block decodes, and a claim one its coverage holds.
+  // A claimed coverage that no claim contests replaces the blocks of the report candidate of its entry.
   //
   // Contested means that claims on the coverage of the entry disagree about these instructions.
   repeated ContainingFunction functions = 1;
@@ -611,10 +612,10 @@ message CodeLine {
 // One page of the code of a function or of a range, in address order.
 //
 // The lines are the union of the decodes of the blocks of the view, each block from its start to its end.
-// A claimed range is decoded too, from its start to the next block or to its end, wherever no block holds it, and
-// from its start to the end of the block when that start lies inside one.
-// Bytes neither a block nor a claim holds are decoded between two of those: from the end of what stands before
-// them, or from the first address of a range that lies in them.
+// A claimed range is decoded too wherever no block holds it, up to the next block or to its end.
+// A claimed range that starts inside a block is also decoded from its start, to the end of the block or of the range.
+// Bytes of the view that neither a block nor a claim holds are decoded too, up to the next of those or the view's end.
+// Their decode starts at the end of what stands before them, or at the first address of a range that lies in them.
 // Instructions that overlap are each listed once, at their own address.
 message CodeResponse {
   // The stored report the answer was read from.

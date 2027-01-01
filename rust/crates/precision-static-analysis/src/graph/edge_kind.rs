@@ -24,6 +24,6 @@ pub enum EdgeKind {
     FarTransfer,
     /// Decoder supplies no control-flow semantics.
     Unknown,
-    /// Destination supported by a guarded indexed table slot.
+    /// Destination supported by a slot of an indexed table whose index is bounded.
     SwitchCase,
 }

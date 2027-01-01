@@ -18,9 +18,11 @@ option (precision.registry.v1.contract_version) = "0.0.11";
 enum EffectClass {
   // Not declared. A method with this value fails the build.
   EFFECT_CLASS_UNSPECIFIED = 0;
-  // Reads the project and the analysis and changes nothing.
+  // Reads the project and the analysis and records no change.
+  // analyze-static keeps its report in the cache of the project.
   EFFECT_CLASS_READ = 1;
-  // Records a change in the project as an attributed, undoable journal entry.
+  // Changes what the project holds, for the most part as an attributed, undoable journal entry.
+  // Derived results that an analysis can compute again, and the kept location of a loaded file, need none.
   EFFECT_CLASS_WRITE = 2;
   // Undoes or redoes recorded changes.
   EFFECT_CLASS_REVERT = 3;
@@ -28,8 +30,8 @@ enum EffectClass {
   EFFECT_CLASS_VERSION = 4;
   // Controls a running operation without changing the project.
   EFFECT_CLASS_CONTROL = 5;
-  // Discards stored state of the project that no journal entry undoes. The surfaces mark it destructive, so a
-  // client can ask for a confirmation before it runs.
+  // Discards stored state of the project that no journal entry undoes.
+  // Its MCP tool is marked destructive, so a client can ask for a confirmation before it runs.
   EFFECT_CLASS_DISCARD = 6;
 }
 
@@ -42,6 +44,7 @@ enum McpExposure {
   // Exposed as an MCP tool.
   MCP_EXPOSURE_TOOL = 2;
   // Exposed as an MCP resource.
+  // Gap: the server publishes no resource.
   MCP_EXPOSURE_RESOURCE = 3;
 }
 

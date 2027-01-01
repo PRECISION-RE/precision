@@ -16,9 +16,10 @@ import "precision/pagination/v1/pagination.proto";
 
 // What recording a change gave.
 message ChangeReceipt {
-  // Identifier of the claim the change recorded: the SHA-256 of its content in lowercase hexadecimal.
+  // Identifier of the claim the change concerns, the SHA-256 of its content in lowercase hexadecimal.
+  // Empty for a change that concerns no claim.
   string claim_id = 1 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT];
-  // Number of the entry of the journal that holds the change.
+  // Number of the journal entry that holds the change, or of the last entry when the request changed nothing.
   uint64 sequence = 2;
 }
 
@@ -851,7 +852,8 @@ message CommentAddressResponse {
 
 // Undoes a change.
 message UndoRequest {
-  // Number of the entry of the journal to undo; absent to undo the most recent change.
+  // Journal entry of the change to undo.
+  // Absent to undo the most recent change still in effect that the caller may undo.
   optional uint64 sequence = 1;
 }
 
@@ -863,7 +865,8 @@ message UndoResponse {
 
 // Redoes a change that was undone.
 message RedoRequest {
-  // Number of the entry of the journal to redo; absent to redo the most recently undone change.
+  // Journal entry of the change to redo, not of its undo.
+  // Absent to redo the most recently undone change that the caller may redo.
   optional uint64 sequence = 1;
 }
 
@@ -873,7 +876,8 @@ message RedoResponse {
   ChangeReceipt receipt = 1;
 }
 
-// Who or what a claim comes from, from the most to the least trusted by default.
+// Who or what a claim comes from.
+// The default arbitration policy ranks these classes for each kind of fact, in an order of its own.
 enum SourceClass {
   // Not declared.
   SOURCE_CLASS_UNSPECIFIED = 0;
@@ -889,7 +893,8 @@ enum SourceClass {
   SOURCE_CLASS_TYPE_LIBRARY = 5;
   // A signature of a library function.
   SOURCE_CLASS_LIBRARY_SIGNATURE = 6;
-  // A name taken from an import or an export.
+  // An analysis imported from another tool, with the user or automatic tag that tool gave it.
+  // A name that an import or an export table of the image holds is not one.
   SOURCE_CLASS_FOREIGN_IMPORT = 7;
   // An observation of the running program.
   SOURCE_CLASS_DYNAMIC_OBSERVATION = 8;
@@ -901,15 +906,15 @@ enum SourceClass {
   SOURCE_CLASS_LLM_SUGGESTION = 11;
 }
 
-// How firmly a claim is tied to its element.
+// How firmly a claim is bound to the bytes of its element, within its source class.
 enum EvidenceClass {
   // Not declared.
   EVIDENCE_CLASS_UNSPECIFIED = 0;
-  // The claim names the exact element.
+  // The claim is bound to the bytes of its element by an exact match.
   EVIDENCE_CLASS_EXACT = 1;
-  // The claim was moved to the element from another build.
+  // The claim was bound again to the bytes after its first binding failed.
   EVIDENCE_CLASS_REANCHORED = 2;
-  // The claim is tied to no particular element.
+  // The claim carries no binding to the bytes of its element.
   EVIDENCE_CLASS_UNANCHORED = 3;
 }
 
@@ -1270,7 +1275,7 @@ message Conflict {
 
 // Asks for the conflicts of the project.
 message ListConflictsRequest {
-  // Identity of one input to list the conflicts of; absent for every input.
+  // Identity of one input to list the conflicts of, which leaves out those on types; absent for every conflict.
   optional string input = 1 [(buf.validate.field).string = {len: 64, pattern: "^[0-9a-f]{64}$"}];
 }
 
@@ -1339,7 +1344,7 @@ message ConflictDetails {
   optional string history_refusal = 4 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_MIXED];
 }
 
-// The current conflicts and complete retained history of the project.
+// The current conflicts and complete retained history of the project, or of the input the request names.
 message ListConflictsResponse {
   // Current conflicts, in canonical identifier order.
   repeated Conflict conflicts = 1;
@@ -1421,7 +1426,7 @@ service AnnotationService {
     };
   }
 
-  // Reads one chunk of the examined evidence a conflict analysis names by address.
+  // Reads one page of the records of the examined evidence that a conflict analysis names by address.
   rpc GetExaminedEvidence(GetExaminedEvidenceRequest) returns (GetExaminedEvidenceResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
     option (precision.registry.v1.operation) = {
@@ -1481,7 +1486,7 @@ service AnnotationService {
     };
   }
 
-  // Reads every retained assertion and its recorded provenance.
+  // Reads every retained assertion of one subject, with its recorded provenance.
   rpc GetClaims(GetClaimsRequest) returns (GetClaimsResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
     option (precision.registry.v1.operation) = {

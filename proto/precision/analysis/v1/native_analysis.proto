@@ -274,8 +274,8 @@ message NativeRetentionBound {
     (precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT,
     (buf.validate.field).string = {in: ["entry_count", "pass_memory"]}
   ];
-  // What releases the namespace: raise the bound; for `entry_count`, also recompute the namespace on an explicit
-  // request. A namespace held by `pass_memory` is released by raising the pass memory to at least `measure`.
+  // What releases the namespace: raise the bound, or for `entry_count` recompute the namespace on an explicit request.
+  // A namespace held by `pass_memory` is released by raising the pass memory to at least `measure`.
   string remedy = 2 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT];
   // The limit of that bound in force when this was read, in the unit of the bound: entries for `entry_count`, the stored
   // value bytes of the item rows for `pass_memory`.
@@ -300,7 +300,7 @@ message NativeBaselineUnavailable {
   string confirming_operation = 3 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT];
 }
 
-// The item rows the operator last confirmed differ from the rows this publication observed under the same recipe.
+// The item rows of the confirmed baseline differ from the rows this publication observed under unchanged inputs.
 message NativeDrift {
   string confirmed_content_digest = 1 [
     (precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT,
@@ -620,11 +620,12 @@ message NativeUnverifiedNamespace {
   string remedy = 7 [(precision.registry.v1.text_origin) = TEXT_ORIGIN_PRODUCT];
 }
 
-// The logical encoded size of the derived catalogue in the units of its limits, never the size of the file the engine
-// keeps. `actual_bytes` B is `namespace_bytes` U, `attestation_bytes` A and `control_bytes` R; `output_bytes` O is B less
-// the `lifecycle_bytes` M; `reserved_bytes` W is O plus `reserved_lifecycle_bytes` E, the reserve set aside so that a
-// required state change always fits. An optional write is declined when W or `namespaces` N grows past the larger of its
-// limit and what the catalogue held before it.
+// The logical encoded size of the derived catalogue in the units of its limits, never the size of the engine's file.
+// `actual_bytes` B is `namespace_bytes` U, `attestation_bytes` A and `control_bytes` R.
+// `output_bytes` O is B less the `lifecycle_bytes` M.
+// `reserved_bytes` W is O plus `reserved_lifecycle_bytes` E, the reserve that lets a required state change always fit.
+// An optional write is declined when W or the count N grows past the larger of its limit and what was held before it.
+// The field `physical_headers` is that N.
 message NativeCatalogUsage {
   // Routed logical namespaces.
   uint64 namespaces = 1;
@@ -760,7 +761,7 @@ message RecomputeSelectedAnalysisResponse {
 
 // Actual native producer operations through the common descriptor registry.
 service NativeAnalysisService {
-  // Reads the complete native catalog, selected view and invocation observations.
+  // Reads the coherent revision of the native catalog with its counts, its usage and its unverified namespaces.
   rpc GetNativeAnalysisStatus(GetNativeAnalysisStatusRequest) returns (GetNativeAnalysisStatusResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
     option (precision.registry.v1.operation) = {effect: EFFECT_CLASS_READ cli_name: "analysis-status" mcp: MCP_EXPOSURE_TOOL};
@@ -815,8 +816,9 @@ service NativeAnalysisService {
     option idempotency_level = IDEMPOTENT;
     option (precision.registry.v1.operation) = {effect: EFFECT_CLASS_WRITE cli_name: "confirm-drifted-native-analysis" mcp: MCP_EXPOSURE_TOOL};
   }
-  // Confirms the candidate output of a namespace without a trusted baseline as its new baseline, bound to the
-  // candidate and evidence the status reports; a repeat of the completed confirmation changes nothing.
+  // Confirms the candidate output of a namespace without a trusted baseline as its new baseline.
+  // The call is bound to the candidate and evidence the namespace listing reports.
+  // A repeat of the completed confirmation changes nothing.
   rpc ConfirmRecoveredNativeAnalysis(ConfirmRecoveredNativeAnalysisRequest) returns (ConfirmRecoveredNativeAnalysisResponse) {
     option idempotency_level = IDEMPOTENT;
     option (precision.registry.v1.operation) = {effect: EFFECT_CLASS_WRITE cli_name: "confirm-recovered-native-analysis" mcp: MCP_EXPOSURE_TOOL};

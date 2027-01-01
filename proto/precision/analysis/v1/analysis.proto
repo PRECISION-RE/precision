@@ -2,8 +2,9 @@ syntax = "proto3";
 
 // Loading an input and reading what the loader and the decoders make of it.
 //
-// The messages describe the loaded image, its linear disassembly and the comparison of two decoders. Addresses and
-// other 64-bit values are written as decimal strings in JSON; the command line shows them in hexadecimal.
+// The messages describe the loaded image, its linear disassembly, the decoder comparison and the analysis report.
+// Addresses and other 64-bit values are written as decimal strings in JSON.
+// The command line shows those that are addresses or file offsets in hexadecimal.
 package precision.analysis.v1;
 
 import "buf/validate/validate.proto";
@@ -460,7 +461,7 @@ enum FlowEdgeKind {
   FLOW_EDGE_KIND_FAR_TRANSFER = 10;
   // unknown.
   FLOW_EDGE_KIND_UNKNOWN = 11;
-  // Candidate destination from a guarded indexed table.
+  // Candidate destination from an indexed table whose index is bounded.
   FLOW_EDGE_KIND_SWITCH_CASE = 12;
 }
 
@@ -606,7 +607,7 @@ message AnalyzeStaticResponse {
   repeated StaticDataReference data_references = 8;
   // Terminated strings reached by decoded address evidence.
   repeated StaticStringCandidate strings = 9;
-  // File-backed indexed-table hypotheses under an observed unsigned guard.
+  // File-backed hypotheses of indexed tables whose index is bounded.
   repeated StaticJumpTable jump_tables = 10;
   // MSVC RTTI hierarchy hypotheses.
   repeated StaticRttiClass classes = 11;
@@ -834,7 +835,7 @@ message StaticJumpTable {
   optional uint64 guard = 3;
   // Destination for out-of-range indices; absent under a mask.
   optional uint64 default_target = 4;
-  // Register holding the index at its bound.
+  // Register holding the index at its bound, or at the jump when the bound compares it in memory.
   StaticX86Register32 index_register = 5;
   // File-backed slots ordered by index, including duplicate destinations.
   repeated StaticJumpTableEntry entries = 6;
@@ -858,7 +859,7 @@ enum StaticAddressEvidence {
 enum StaticStringEncoding {
   // Not declared.
   STATIC_STRING_ENCODING_UNSPECIFIED = 0;
-  // Printable seven-bit bytes.
+  // Seven-bit text: printable bytes, tabs and line ends.
   STATIC_STRING_ENCODING_ASCII = 1;
   // Little-endian UTF-16.
   STATIC_STRING_ENCODING_UTF16_LE = 2;
