@@ -11,7 +11,7 @@ import "google/protobuf/descriptor.proto";
 
 // Version of the API contract, assigned by the integrator per delivered batch.
 // The v1 of the package name is the wire major version; this value is the release of the contract inside it.
-option (precision.registry.v1.contract_version) = "0.0.11";
+option (precision.registry.v1.contract_version) = "0.0.12";
 
 // What an operation does to the project, which decides what a client must be allowed before calling it and how
 // the surfaces annotate it.
