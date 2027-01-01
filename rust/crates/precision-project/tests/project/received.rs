@@ -2,14 +2,20 @@
 
 use std::fs;
 use std::path::Path;
+#[cfg(windows)]
 use std::process::Command;
 
 use precision_claims::SourceClass;
 use precision_journal::JournalError;
-use precision_project::{CheckpointReason, ProjectError};
+use precision_project::{CheckpointReason, ProjectError, lift_store_layout};
+use precision_store::Store;
+use precision_store_redb::RedbStore;
 use precision_version_control::VersionControlError;
 
-use crate::common::{Workspace, append_claim, assert_edit, attribution, name_claim, options};
+use crate::common::{
+    TestProject, Workspace, append_claim, assert_edit, attribution, name_claim, options, record,
+    with_opening_memory,
+};
 
 /// A link to a folder that needs no right of its own: a junction on Windows, a symbolic link elsewhere.
 fn link_folder(link: &Path, target: &Path) {
@@ -117,6 +123,62 @@ fn a_tracked_local_state_is_refused_at_the_opening_and_during_a_session() {
     );
     drop(project);
     let error = workspace.try_open(options()).unwrap_err();
+    assert!(
+        matches!(error, ProjectError::LocalStateTracked { .. }),
+        "{error:?}"
+    );
+}
+
+/// Nothing is asked through a link that a repository holds: what it leads to holds a repository entry here, which a
+/// look through the link would answer with, and no store, which a look for one would report as no project.
+#[test]
+fn a_tracked_link_at_the_local_state_is_judged_before_anything_follows_it() {
+    let workspace = Workspace::new();
+    let outside = tempfile::tempdir().unwrap();
+    fs::write(outside.path().join(".git"), "").unwrap();
+    link_folder(&workspace.root().join(".precision"), outside.path());
+    fs::write(workspace.root().join("target.txt"), "elsewhere").unwrap();
+    let blob = workspace.git_output(&["hash-object", "-w", "target.txt"]);
+    workspace.git_output(&[
+        "update-index",
+        "--add",
+        "--cacheinfo",
+        &format!("120000,{},.precision", blob.trim()),
+    ]);
+
+    let tracked = |error: &ProjectError| matches!(error, ProjectError::LocalStateTracked { .. });
+    let error = workspace.try_open(options()).unwrap_err();
+    assert!(tracked(&error), "{error:?}");
+    let error = lift_store_layout::<RedbStore, _>(
+        workspace.root(),
+        &workspace.connector(),
+        &options(),
+        &record("cli", "operator", None),
+    )
+    .unwrap_err();
+    assert!(tracked(&error), "{error:?}");
+}
+
+/// A process that lifted a store it holds opens the project over it, without reaching the store by its path again.
+#[test]
+fn a_held_store_is_opened_over_no_tracked_local_state() {
+    let workspace = Workspace::new();
+    drop(workspace.open());
+    let store = RedbStore::open(&workspace.root().join(".precision/state.redb")).unwrap();
+    fs::write(workspace.root().join(".precision/brought"), "").unwrap();
+    workspace.git_output(&["add", "-f", ".precision/brought"]);
+
+    let error = with_opening_memory(options(), |options, memory| {
+        TestProject::open_on(
+            workspace.root(),
+            store,
+            workspace.connector(),
+            options,
+            memory,
+            &|| Ok(()),
+        )
+    })
+    .unwrap_err();
     assert!(
         matches!(error, ProjectError::LocalStateTracked { .. }),
         "{error:?}"

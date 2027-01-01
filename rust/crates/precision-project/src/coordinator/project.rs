@@ -19,7 +19,7 @@ use precision_project_format::{
 use precision_store::{OpenError, Store};
 use precision_version_control::{Capability, RevisionId, VersionControl};
 
-use super::received::{local_state, refuse_linked_tree};
+use super::received::{local_state, refuse_linked_tree, refuse_tracked_state};
 use crate::constants::{EXTERNAL_CLIENT, STORE_FILE_NAME};
 use crate::error::ProjectError;
 use crate::open::{
@@ -111,7 +111,7 @@ impl<S: Store, V: VersionControl> Project<S, V> {
         checked?;
         let state = local_state(root, &version_control)?;
         match S::open(&state.join(STORE_FILE_NAME)) {
-            Ok(store) => Self::accept_project_open(Self::prepare_open_on_with_checkpoint(
+            Ok(store) => Self::accept_project_open(Self::prepare_judged(
                 root,
                 store,
                 version_control,
@@ -231,15 +231,10 @@ impl<S: Store, V: VersionControl> Project<S, V> {
             }
             Err(other) => return Err(other.into()),
         }
-        Ok(Self::prepare_open_on_with_checkpoint(
-            root,
-            store,
-            version_control,
-            options,
-            memory,
-            opening,
-        )?
-        .map_continue(|(outcome, prepared)| (OpenAttempt::Opened(outcome), prepared)))
+        Ok(
+            Self::prepare_judged(root, store, version_control, options, memory, opening)?
+                .map_continue(|(outcome, prepared)| (OpenAttempt::Opened(outcome), prepared)),
+        )
     }
 
     /// Opens the project at `root` on a store the caller already opened.
@@ -304,6 +299,28 @@ impl<S: Store, V: VersionControl> Project<S, V> {
     /// # Errors
     /// The original schema, source, resource or recovery refusal.
     pub fn prepare_open_on_with_checkpoint<'workspace, A>(
+        root: &Path,
+        store: S,
+        version_control: V,
+        options: OpenOptions,
+        memory: &'workspace precision_resource_bounds::ScopedMemory<'_, A>,
+        checkpoint: &OpeningCheckpoint<'_>,
+    ) -> Prepared<'workspace, OpenOutcome<S, V>>
+    where
+        A: precision_resource_bounds::ResourceAdmission<
+                Error: Into<precision_journal::DerivedError>,
+            > + ?Sized,
+    {
+        if super::projection_entry::projection_entry()?.is_break() {
+            return Ok(ControlFlow::Break(()));
+        }
+        // A store held since before is opened over what the repositories hold by now.
+        refuse_tracked_state(root, &version_control)?;
+        Self::prepare_judged(root, store, version_control, options, memory, checkpoint)
+    }
+
+    /// [`Self::prepare_open_on_with_checkpoint`] once the local state has been judged.
+    fn prepare_judged<'workspace, A>(
         root: &Path,
         store: S,
         version_control: V,

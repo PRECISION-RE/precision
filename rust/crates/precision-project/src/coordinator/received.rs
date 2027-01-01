@@ -26,15 +26,16 @@ pub(crate) fn refuse_tracked_state<V: VersionControl>(
     version_control: &V,
 ) -> Result<(), ProjectError> {
     let state = root.join(LOCAL_STATE_DIRECTORY);
-    refuse_repository_state(&state)?;
+    // Asked first: the repositories answer about the entry itself, and until they hold nothing of it nothing here
+    // follows a link that stands at it. What a repository holds leads where its author chose.
     let tracked = version_control.tracked_below(&state)?;
-    if tracked.is_empty() {
-        return Ok(());
+    if !tracked.is_empty() {
+        return Err(ProjectError::LocalStateTracked {
+            state: std::path::absolute(&state).unwrap_or(state),
+            tracked,
+        });
     }
-    Err(ProjectError::LocalStateTracked {
-        state: std::path::absolute(&state).unwrap_or(state),
-        tracked,
-    })
+    refuse_repository_state(&state)
 }
 
 /// Refuses a local state that holds a repository, whatever an index or a tip says of it.
@@ -70,12 +71,18 @@ pub(crate) fn local_state<V: VersionControl>(
     version_control: &V,
 ) -> Result<PathBuf, ProjectError> {
     let state = root.join(LOCAL_STATE_DIRECTORY);
-    let made = std::fs::create_dir_all(&state);
+    // Where nothing stands the folder is made first, so that a spelling a repository records is compared with a
+    // folder that is there. An entry that stands, a link for one, is judged before anything is asked through it.
+    let made = match std::fs::symlink_metadata(&state) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => std::fs::create_dir_all(&state),
+        _ => Ok(()),
+    };
     refuse_tracked_state(root, version_control)?;
-    made.map_err(|source| ProjectError::Io {
-        path: state.clone(),
-        source,
-    })?;
+    made.and_then(|()| std::fs::create_dir_all(&state))
+        .map_err(|source| ProjectError::Io {
+            path: state.clone(),
+            source,
+        })?;
     Ok(state)
 }
 

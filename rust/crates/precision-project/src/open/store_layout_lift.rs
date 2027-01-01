@@ -28,13 +28,14 @@ pub fn lift_store_layout<S: Store, V: VersionControl>(
     options: &OpenOptions,
     who: &AttributionRecord,
 ) -> Result<StoreLayoutLift, ProjectError> {
+    // Before the store is reached by its path.
+    refuse_tracked_state(root, version_control)?;
     let path = root.join(LOCAL_STATE_DIRECTORY).join(STORE_FILE_NAME);
     if !path.is_file() {
         return Err(ProjectError::NotAProject {
             path: root.to_path_buf(),
         });
     }
-    refuse_tracked_state(root, version_control)?;
     let store = S::open(&path).map_err(|error| match error {
         OpenError::AlreadyOpen => ProjectError::StoreHeld { path: path.clone() },
         other @ OpenError::Backend(_) => ProjectError::Open(other),

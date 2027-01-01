@@ -48,6 +48,8 @@ impl<S: Store, V: VersionControl> FileRecovery<S, V> {
         if authority.check()?.is_break() {
             return Ok(ControlFlow::Break(()));
         }
+        // Before the store is reached by its path.
+        refuse_tracked_state(root, &version_control)?;
         let path = root.join(LOCAL_STATE_DIRECTORY).join(STORE_FILE_NAME);
         if !path.try_exists().map_err(|source| ProjectError::Io {
             path: path.clone(),
@@ -57,7 +59,6 @@ impl<S: Store, V: VersionControl> FileRecovery<S, V> {
                 path: root.to_owned(),
             });
         }
-        refuse_tracked_state(root, &version_control)?;
         refuse_linked_tree(root)?;
         let store = match S::open(&path) {
             Err(OpenError::AlreadyOpen) => return Err(ProjectError::StoreHeld { path }),
