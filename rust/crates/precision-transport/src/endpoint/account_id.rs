@@ -18,7 +18,7 @@ impl AccountId {
     /// # Errors
     ///
     /// [`TransportError::AccountRefused`] when the account identifier is refused.
-    /// [`TransportError::AccountRead`] when the Windows process token cannot be read.
+    /// `TransportError::AccountRead` when the Windows process token cannot be read.
     pub fn current() -> Result<Self, TransportError> {
         platform::current_account()
     }
