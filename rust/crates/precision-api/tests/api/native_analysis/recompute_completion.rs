@@ -6,6 +6,19 @@ use precision_journal::NamespaceState;
 use precision_operations::OperationsConfig;
 use precision_resource_bounds::ResourceBounds;
 
+/// Minimum length of a text in the selections of the reloaded batch.
+const MINIMUM_STRING_CHARACTERS: u32 = 4;
+
+/// Folders, and words in the name of each, that make a path of more bytes than the low record capacity.
+const DEEP_FOLDERS: usize = 50;
+const FOLDER_NAME_WORDS: usize = 4;
+
+/// Record capacity that holds the whole refusal of a missing input.
+const WHOLE_REFUSAL_CAPACITY: u64 = 8192;
+
+/// Record capacity below the refusal of a missing input, whose message holds its path.
+const LOW_RECORD_CAPACITY: u64 = 4096;
+
 /// Pass memory under which the second of the two selected publications is refused.
 pub(super) const LOW_MEMORY: u64 = 250_000;
 
@@ -87,7 +100,7 @@ async fn a_reloaded_missing_input_keeps_the_earlier_complete_publication() {
     };
 
     let who = human("native-completion", "alice");
-    for record_capacity in [8192, 4096] {
+    for record_capacity in [WHOLE_REFUSAL_CAPACITY, LOW_RECORD_CAPACITY] {
         for json in [false, true] {
             let calls = Arc::new(AtomicUsize::new(0));
             let harness = Harness::with_parts(
@@ -95,8 +108,8 @@ async fn a_reloaded_missing_input_keeps_the_earlier_complete_publication() {
                 counted_attested_native_parts(Arc::clone(&calls)),
             );
             let mut directory = std::fs::canonicalize(harness.directory.root()).unwrap();
-            for _ in 0..50 {
-                directory.push("reachable-input-component".repeat(4));
+            for _ in 0..DEEP_FOLDERS {
+                directory.push("reachable-input-component".repeat(FOLDER_NAME_WORDS));
             }
             std::fs::create_dir_all(&directory).unwrap();
             let mut selected_inputs = Vec::new();
@@ -113,7 +126,13 @@ async fn a_reloaded_missing_input_keeps_the_earlier_complete_publication() {
                     .identity();
                 let before = crate::support::status_of(operations);
                 operations
-                    .select_native_analysis(input, &[], 4, before.revision, &who)
+                    .select_native_analysis(
+                        input,
+                        &[],
+                        MINIMUM_STRING_CHARACTERS,
+                        before.revision,
+                        &who,
+                    )
                     .unwrap()
                     .continue_value()
                     .expect("test operation completed");
@@ -178,7 +197,7 @@ async fn a_reloaded_missing_input_keeps_the_earlier_complete_publication() {
             let actual_calls = calls.load(Ordering::SeqCst);
             assert_eq!(
                 actual_calls,
-                if record_capacity == 8192 {
+                if record_capacity == WHOLE_REFUSAL_CAPACITY {
                     expected_calls * 2
                 } else {
                     expected_calls
@@ -191,7 +210,7 @@ async fn a_reloaded_missing_input_keeps_the_earlier_complete_publication() {
                     .any(|held| held.namespace == selected_inputs[0].0
                         && matches!(held.state, InvocationState::Completed { .. }))
             );
-            if record_capacity == 8192 {
+            if record_capacity == WHOLE_REFUSAL_CAPACITY {
                 assert!(
                     after
                         .invocations
@@ -223,7 +242,7 @@ async fn a_reloaded_missing_input_keeps_the_earlier_complete_publication() {
                 assert!(!after.catalog.namespaces.contains_key(&selected_inputs[2].0));
             }
             let response = response.unwrap();
-            if record_capacity == 8192 {
+            if record_capacity == WHOLE_REFUSAL_CAPACITY {
                 assert!(!response.stop.is_set());
                 assert_eq!(response.results.len(), 3);
             } else {
@@ -253,7 +272,7 @@ async fn a_reloaded_missing_input_keeps_the_earlier_complete_publication() {
             assert!(
                 matches!(published.cache.outcome, Some(wire::native_report_cache_outcome::Outcome::Published(ref cache)) if matches!(cache.outcome.outcome, Some(wire::native_cache_write_outcome::Outcome::Stored(true))))
             );
-            if record_capacity == 8192 {
+            if record_capacity == WHOLE_REFUSAL_CAPACITY {
                 let Some(wire::native_recompute_result::Outcome::Refused(refusal)) =
                     &response.results[1].outcome
                 else {
@@ -275,7 +294,7 @@ async fn a_reloaded_missing_input_keeps_the_earlier_complete_publication() {
                 assert_eq!(source.kind(), std::io::ErrorKind::NotFound);
                 assert_eq!(refusal.code, "not_found");
                 assert_eq!(refusal.message, format!("{cause}: {source}"));
-                assert!(refusal.message.len() > 4096);
+                assert!(refusal.message.len() as u64 > LOW_RECORD_CAPACITY);
                 let Some(wire::native_recompute_result::Outcome::Published(later)) =
                     &response.results[2].outcome
                 else {

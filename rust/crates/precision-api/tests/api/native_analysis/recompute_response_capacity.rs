@@ -177,6 +177,9 @@ async fn a_finite_client_offer_admits_the_exact_prepaid_native_response_boundary
 /// Minimum length of a text in the recipes and the selections of the batch.
 const MINIMUM_STRING_CHARACTERS: u32 = 4;
 
+/// Record capacity above what the reports of these tests take.
+const AMPLE_RECORD_CAPACITY: u64 = 1_048_576;
+
 /// A loaded input with the namespace that places it in a recompute.
 type PlacedInput = (NamespaceId, InputIdentity);
 
@@ -258,7 +261,7 @@ async fn a_nonfitting_success_keeps_the_full_prefix_and_a_later_independent_publ
                 ResourceBounds::default().limit(ResourceBound::ApiResponseSize)
             };
             let bounds = ResourceBounds::builder()
-                .project_record_size_bytes(1_048_576)
+                .project_record_size_bytes(AMPLE_RECORD_CAPACITY)
                 .api_response_size_bytes(server_capacity)
                 .build();
             let harness = Harness::with_parts_on(
@@ -272,7 +275,7 @@ async fn a_nonfitting_success_keeps_the_full_prefix_and_a_later_independent_publ
             for (_, input) in [first, (large_namespace, large_input), last] {
                 let revision = status_of(operations).revision;
                 operations
-                    .select_native_analysis(input, &[], 4, revision, &who)
+                    .select_native_analysis(input, &[], MINIMUM_STRING_CHARACTERS, revision, &who)
                     .unwrap()
                     .continue_value()
                     .expect("test operation completed");
