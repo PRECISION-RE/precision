@@ -68,7 +68,7 @@ mod tests {
     #[test]
     fn a_link_is_a_failed_precondition_from_the_journal_the_project_and_version_control() {
         for error in [
-            OperationError::Journal(JournalError::Linked(linked())),
+            OperationError::from(JournalError::Linked(linked())),
             OperationError::from(ProjectError::Linked(linked())),
             OperationError::from(ProjectError::Journal(JournalError::Linked(linked()))),
             OperationError::VersionControl(VersionControlError::Linked(linked())),
