@@ -425,6 +425,21 @@ fn a_namespace_pending_for_drift_is_not_overwritten_by_the_bound() {
     );
 }
 
+/// Memory operand of the second code of the dependency order test, past the code of the first.
+const SECOND_OPERAND: u8 = 0x30;
+
+/// Two codes that differ by their memory operand, in the order of their namespaces.
+///
+/// A namespace is a digest that moves with the product version, so the codes are ordered before a test gives them roles.
+fn codes_in_namespace_order() -> [Vec<u8>; 2] {
+    let mut codes = [
+        call_then_memory_code(),
+        super::support::call_then_memory_code_with_operand(SECOND_OPERAND),
+    ];
+    codes.sort_by_cached_key(|code| native_fixture(code).recipe.namespace().unwrap());
+    codes
+}
+
 /// The order the snapshot of `project` gives its selected scopes under a run bounded by `bounds`.
 fn analysis_order(project: &Project, bounds: &ResourceBounds) -> Vec<NamespaceId> {
     use precision_pass_host::{Deadline, PassBudget, PassContext};
@@ -457,13 +472,9 @@ fn the_dependency_order_is_the_same_whether_the_reads_are_held_by_the_view_or_pa
 {
     use precision_claims::ReadSelector;
     let project = Project::new();
-    // The provider has the larger identifier, so the id order alone would put the consumer first.
-    let consumer_code = call_then_memory_code();
+    // The provider takes the larger identifier, so the id order alone would put the consumer first.
+    let [consumer_code, provider_code] = codes_in_namespace_order();
     let consumer = native_fixture(&consumer_code).recipe.namespace().unwrap();
-    let provider_code = (0x30..=0xff)
-        .map(super::support::call_then_memory_code_with_operand)
-        .find(|code| native_fixture(code).recipe.namespace().unwrap() > consumer)
-        .expect("some variant has the larger identifier");
     let provider = native_fixture(&provider_code).recipe.namespace().unwrap();
     super::support::publish_unselected(&project.journal, &consumer_code);
     super::support::publish_unselected(&project.journal, &provider_code);

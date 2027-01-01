@@ -2,6 +2,9 @@ use super::support::{SERVICE, native_http_call, recomputed, recomputed_with_offe
 use crate::support::{Harness, attested_native_parts, human, status_of, survives};
 use buffa::Message;
 use http::{StatusCode, header};
+use precision_attribution::AttributionRecord;
+use precision_binary_model::InputIdentity;
+use precision_claims::NamespaceId;
 use precision_contract::precision::analysis::v1 as wire;
 use precision_journal::NamespaceState;
 use precision_operations::{InvocationState, OperationsConfig};
@@ -171,6 +174,65 @@ async fn a_finite_client_offer_admits_the_exact_prepaid_native_response_boundary
     }
 }
 
+/// Minimum length of a text in the recipes and the selections of the batch.
+const MINIMUM_STRING_CHARACTERS: u32 = 4;
+
+/// A loaded input with the namespace that places it in a recompute.
+type PlacedInput = (NamespaceId, InputIdentity);
+
+/// Loads the image that `bytes` and `suffix` make, and places it among the recipes of a recompute.
+fn placed_input(
+    harness: &Harness,
+    who: &AttributionRecord,
+    name: &str,
+    bytes: &[u8],
+    suffix: u8,
+) -> PlacedInput {
+    let path = harness
+        .directory
+        .root()
+        .join(format!("{name}-native-{suffix}.exe"));
+    std::fs::write(&path, [bytes, &[suffix]].concat()).unwrap();
+    let operations = harness.api.operations();
+    let input = operations
+        .load_input(&path, who)
+        .unwrap()
+        .continue_value()
+        .expect("test operation completed")
+        .image()
+        .identity();
+    let recipe = operations
+        .native_recipe(input, &[], MINIMUM_STRING_CHARACTERS)
+        .unwrap()
+        .continue_value()
+        .expect("test operation completed");
+    (recipe.namespace().unwrap(), input)
+}
+
+/// Loads a small, a large and a small input, in the order a recompute walks them.
+///
+/// A namespace is a digest, so no input can be given its place.
+/// Inputs are made by pairs until a large one lies between two small ones.
+fn large_between_two_small(harness: &Harness, who: &AttributionRecord) -> [PlacedInput; 3] {
+    let large = many_independent_call_targets();
+    let small = precision_fixtures::import_thunk_image();
+    let mut smalls = Vec::new();
+    let mut larges = Vec::new();
+    for suffix in 0_u8..=u8::MAX {
+        smalls.push(placed_input(harness, who, "small", &small, suffix));
+        larges.push(placed_input(harness, who, "large", &large, suffix));
+        let first = *smalls.iter().min_by_key(|held| held.0).unwrap();
+        let last = *smalls.iter().max_by_key(|held| held.0).unwrap();
+        if let Some(&middle) = larges
+            .iter()
+            .find(|held| first.0 < held.0 && held.0 < last.0)
+        {
+            return [first, middle, last];
+        }
+    }
+    panic!("no large namespace lies between two small ones")
+}
+
 #[tokio::test]
 #[expect(
     clippy::too_many_lines,
@@ -205,56 +267,8 @@ async fn a_nonfitting_success_keeps_the_full_prefix_and_a_later_independent_publ
                 std::sync::Arc::new(precision_clock::ManualClock::new()),
             );
             let operations = harness.api.operations();
-            let large_path = harness.directory.root().join("large-native.exe");
-            std::fs::write(&large_path, many_independent_call_targets()).unwrap();
-            let large_input = operations
-                .load_input(&large_path, &who)
-                .unwrap()
-                .continue_value()
-                .expect("test operation completed")
-                .image()
-                .identity();
-            let large_recipe = operations
-                .native_recipe(large_input, &[], 4)
-                .unwrap()
-                .continue_value()
-                .expect("test operation completed");
-            let large_namespace = large_recipe.namespace().unwrap();
-            let mut first = None;
-            let mut last = None;
-            for suffix in 0_u8..=u8::MAX {
-                let path = harness
-                    .directory
-                    .root()
-                    .join(format!("small-native-{suffix}.exe"));
-                let mut bytes = precision_fixtures::import_thunk_image();
-                bytes.push(suffix);
-                std::fs::write(&path, bytes).unwrap();
-                let input = operations
-                    .load_input(&path, &who)
-                    .unwrap()
-                    .continue_value()
-                    .expect("test operation completed")
-                    .image()
-                    .identity();
-                let recipe = operations
-                    .native_recipe(input, &[], 4)
-                    .unwrap()
-                    .continue_value()
-                    .expect("test operation completed");
-                let namespace = recipe.namespace().unwrap();
-                if namespace < large_namespace && first.is_none() {
-                    first = Some((namespace, input));
-                }
-                if namespace > large_namespace && last.is_none() {
-                    last = Some((namespace, input));
-                }
-                if first.is_some() && last.is_some() {
-                    break;
-                }
-            }
-            let first = first.expect("actual small fixture before the large namespace");
-            let last = last.expect("actual independent fixture after the large namespace");
+            let [first, (large_namespace, large_input), last] =
+                large_between_two_small(&harness, &who);
             for (_, input) in [first, (large_namespace, large_input), last] {
                 let revision = status_of(operations).revision;
                 operations

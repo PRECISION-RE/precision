@@ -7,6 +7,11 @@ use precision_operations::AnalysisParts;
 use precision_reproducibility::{ArtifactIdentity, ProviderDescriptor, ProviderReproducibility};
 use std::sync::{Arc, atomic::AtomicUsize};
 
+/// Version the counted test decoder declares.
+///
+/// A provider's version enters the namespace of a recipe, so a release of the product must not move it.
+const COUNTED_DECODER_VERSION: &str = "1";
+
 pub(crate) fn attested_native_parts() -> AnalysisParts {
     let artifact = ArtifactIdentity::new("trusted-api-native-test-composition").unwrap();
     attested_parts(
@@ -33,7 +38,7 @@ pub(crate) fn counted_attested_native_parts(calls: Arc<AtomicUsize>) -> Analysis
     let artifact = ArtifactIdentity::new("trusted-api-counted-native-test-composition").unwrap();
     let descriptor = ProviderDescriptor::compiled(
         "test::counted-api-decoder",
-        env!("CARGO_PKG_VERSION"),
+        COUNTED_DECODER_VERSION,
         artifact.clone(),
         &(),
     )

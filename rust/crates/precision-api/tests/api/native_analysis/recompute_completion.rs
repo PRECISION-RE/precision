@@ -100,7 +100,7 @@ async fn a_reloaded_missing_input_keeps_the_earlier_complete_publication() {
             }
             std::fs::create_dir_all(&directory).unwrap();
             let mut selected_inputs = Vec::new();
-            for suffix in [0_u8, 1] {
+            for suffix in [0_u8, 1, 2] {
                 let path = directory.join(format!("native-{suffix}.exe"));
                 std::fs::write(&path, native_input_variant(suffix)).unwrap();
                 let operations = harness.api.operations();
@@ -126,41 +126,11 @@ async fn a_reloaded_missing_input_keeps_the_earlier_complete_publication() {
                     .namespace;
                 selected_inputs.push((namespace, input, path));
             }
+            // A recompute walks the selections in namespace order, which follows the digests of the recipes.
+            // The roles are given by that order: [0] publishes, [1] goes missing, [2] publishes after it.
             selected_inputs.sort_by_key(|held| held.0);
-            // The namespace includes the recipe. A change to its limits can reorder the two inputs.
             let (original_report, expected_calls) =
                 independent_publication(&selected_inputs[0].2).await;
-            let unavailable_namespace = selected_inputs[1].0;
-            for suffix in 2_u8..=u8::MAX {
-                let path = directory.join(format!("native-independent-{suffix}.exe"));
-                std::fs::write(&path, native_input_variant(suffix)).unwrap();
-                let operations = harness.api.operations();
-                let input = operations
-                    .load_input(&path, &who)
-                    .unwrap()
-                    .continue_value()
-                    .expect("test operation completed")
-                    .image()
-                    .identity();
-                let namespace = operations
-                    .native_recipe(input, &[], 4)
-                    .unwrap()
-                    .continue_value()
-                    .expect("test operation completed")
-                    .namespace()
-                    .unwrap();
-                if namespace > unavailable_namespace {
-                    let before = crate::support::status_of(operations);
-                    operations
-                        .select_native_analysis(input, &[], 4, before.revision, &who)
-                        .unwrap()
-                        .continue_value()
-                        .expect("test operation completed");
-                    selected_inputs.push((namespace, input, path));
-                    break;
-                }
-            }
-            assert_eq!(selected_inputs.len(), 3);
             let harness = harness.reopened_with_parts(
                 OperationsConfig::builder()
                     .bounds(
