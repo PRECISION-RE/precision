@@ -28,6 +28,139 @@ pub(super) struct Project<'desk> {
 /// A daemon of a project, stopped when it is dropped.
 pub(super) struct Daemon(Child);
 
+/// What a link of a repository names, which tells whether it was opened: a pipe of this machine that counts its
+/// openings.
+#[cfg(windows)]
+pub(super) struct Watched {
+    name: String,
+    openings: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    /// The openings that are not of the product: those made before it ran, and those of the test.
+    expected: Cell<usize>,
+}
+
+#[cfg(windows)]
+impl Watched {
+    pub(super) fn new(_desk: &Desk) -> Self {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        use tokio::net::windows::named_pipe::ServerOptions;
+
+        static MADE: AtomicUsize = AtomicUsize::new(0);
+        let name = format!(
+            "precision-test-{}-{}",
+            std::process::id(),
+            MADE.fetch_add(1, Ordering::SeqCst)
+        );
+        let openings = std::sync::Arc::new(AtomicUsize::new(0));
+        let counted = std::sync::Arc::clone(&openings);
+        let pipe = format!(r"\\.\pipe\{name}");
+        let (ready, serving) = std::sync::mpsc::channel();
+        // The thread serves until the test process ends.
+        std::thread::spawn(move || {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_io()
+                .build()
+                .unwrap();
+            runtime.block_on(async move {
+                let mut server = ServerOptions::new()
+                    .first_pipe_instance(true)
+                    .create(&pipe)
+                    .unwrap();
+                ready.send(()).unwrap();
+                loop {
+                    server.connect().await.unwrap();
+                    counted.fetch_add(1, Ordering::SeqCst);
+                    // The next instance is there before this one goes, so no opening finds the pipe missing.
+                    let next = ServerOptions::new().create(&pipe).unwrap();
+                    drop(std::mem::replace(&mut server, next));
+                }
+            });
+        });
+        serving.recv().unwrap();
+        Self {
+            name,
+            openings,
+            expected: Cell::new(0),
+        }
+    }
+
+    /// The text of a link that leads there.
+    pub(super) fn target(&self) -> String {
+        format!("//localhost/pipe/{}", self.name)
+    }
+
+    fn openings(&self) -> usize {
+        // An opening is counted by the serving thread, shortly after it was made.
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        self.openings.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// Takes what was opened so far, by git for one, as not the product's.
+    pub(super) fn forget(&self) {
+        self.expected.set(self.openings());
+    }
+
+    /// Fails the test when the pipe was opened, then opens it itself, which proves that openings are counted.
+    pub(super) fn assert_unopened(&self) {
+        assert_eq!(
+            self.openings(),
+            self.expected.get(),
+            "the target of the link was opened"
+        );
+        drop(fs::File::open(format!(r"\\.\pipe\{}", self.name)).unwrap());
+        self.expected.set(self.expected.get() + 1);
+        assert_eq!(
+            self.openings(),
+            self.expected.get(),
+            "the pipe counts nothing"
+        );
+    }
+}
+
+/// What a link of a repository names, which tells whether it was followed: a folder that this account cannot enter,
+/// so that whatever is asked through the link fails and says so.
+#[cfg(unix)]
+pub(super) struct Watched(PathBuf);
+
+#[cfg(unix)]
+impl Watched {
+    pub(super) fn new(desk: &Desk) -> Self {
+        use std::os::unix::fs::PermissionsExt;
+
+        let folder = desk.path("closed");
+        fs::create_dir(&folder).unwrap();
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o000)).unwrap();
+        Self(folder)
+    }
+
+    pub(super) fn target(&self) -> String {
+        self.0.display().to_string()
+    }
+
+    /// A folder keeps no count, so nothing is set aside.
+    pub(super) fn forget(&self) {
+        self.assert_unopened();
+    }
+
+    /// What the product answered is the proof here: asked through the link, it could only fail.
+    /// That holds as long as this account does not enter the folder.
+    pub(super) fn assert_unopened(&self) {
+        assert!(
+            fs::read_dir(&self.0).is_err(),
+            "this account enters the folder, which then proves nothing"
+        );
+    }
+}
+
+#[cfg(unix)]
+impl Drop for Watched {
+    fn drop(&mut self) {
+        use std::os::unix::fs::PermissionsExt;
+
+        fs::set_permissions(&self.0, fs::Permissions::from_mode(0o700)).ok();
+    }
+}
+
 impl Desk {
     /// Whether this git makes a repository with `option`, and says by name when a test is left out.
     pub(super) fn knows(option: &str, test: &str) -> bool {
@@ -257,6 +390,29 @@ impl Project<'_> {
     pub(super) fn track_link(&self, path: &str, target: &str) {
         self.git(&["rm", "-r", "-q", "--cached", "--ignore-unmatch", path]);
         self.track(path, "120000", target);
+    }
+
+    /// Commits a tree of this repository that holds a link to `target` under `link` and an empty folder under
+    /// `folder`, and beside them the folder `kept` with a file.
+    pub(super) fn commit_link_beside_an_empty_folder(
+        &self,
+        link: &str,
+        folder: &str,
+        target: &str,
+        kept: &str,
+    ) {
+        let empty = self.fed(&["mktree"], b"");
+        let file = format!("100644 blob {}\tnotes.txt\0", self.blob("notes\n"));
+        let below = self.fed(&["mktree", "-z"], file.as_bytes());
+        let entries = format!(
+            "120000 blob {}\t{link}\x00040000 tree {}\t{folder}\x00040000 tree {}\t{kept}\0",
+            self.blob(target),
+            empty.trim(),
+            below.trim()
+        );
+        let tree = self.fed(&["mktree", "-z"], entries.as_bytes());
+        let commit = self.git(&["commit-tree", "-m", "a link and a folder", tree.trim()]);
+        self.git(&["update-ref", "HEAD", commit.trim()]);
     }
 
     /// Stages `path` as a program holding `text`.

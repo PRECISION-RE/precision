@@ -4,7 +4,7 @@ mod desk;
 
 use std::fs;
 
-use self::desk::{Desk, copy_folder, link_to_folder, shown_safely};
+use self::desk::{Desk, Watched, copy_folder, link_to_folder, shown_safely};
 
 /// A secret of the user, beside the folder the clone is made in.
 const PRIVATE_TEXT: &str = "private key of the user\n";
@@ -335,6 +335,74 @@ fn a_linked_name_of_a_received_project_writes_no_step_of_its_own() {
         "{refused}"
     );
     shown_safely(&refused);
+}
+
+/// git makes such a link at a clone without opening what it names, and so does the product.
+#[test]
+fn a_clone_that_tracks_a_link_at_its_local_state_is_refused_without_following_it() {
+    let desk = Desk::new();
+    let watched = Watched::new(&desk);
+    let author = desk.repository("author");
+    author.track_link(".precision", &watched.target());
+    author.track_text("notes.txt", "notes\n");
+    author.commit("a link at the local state");
+    let clone = desk.clone_of(&author, "clone");
+    watched.forget();
+
+    let mut refused = String::new();
+    for command in ["init", "status"] {
+        refused = clone.refused(&[command]);
+        assert!(
+            refused.contains("a tracked local state is not used"),
+            "{command}: {refused}"
+        );
+        watched.assert_unopened();
+    }
+    clone.follow(&refused);
+    clone.succeed(&["status"]);
+    watched.assert_unopened();
+}
+
+#[test]
+fn a_pull_that_brings_a_link_at_the_local_state_is_refused_without_following_it() {
+    let desk = Desk::new();
+    let watched = Watched::new(&desk);
+    let author = desk.project("author");
+    author.commit_all("the project");
+    let clone = desk.clone_of(&author, "clone");
+    clone.succeed(&["init"]);
+    author.track_link(".precision", &watched.target());
+    author.commit("a link at the local state");
+    clone.git(&["pull", "-q", "--no-rebase", "--no-edit"]);
+    assert!(clone.root().join(".precision").is_symlink());
+    watched.forget();
+
+    let refused = clone.refused(&["status"]);
+    assert!(
+        refused.contains("a tracked local state is not used"),
+        "{refused}"
+    );
+    watched.assert_unopened();
+}
+
+/// Two forms of it: two names that one system tells apart and another does not, and one name recorded twice, which
+/// git puts on the disk as the link. A folder outside ASCII on the way has every name of its level asked about.
+#[test]
+fn a_clone_whose_link_stands_where_a_recorded_folder_would_is_not_followed() {
+    for (link, folder) in [("A~", "a~"), ("x", "x")] {
+        let desk = Desk::new();
+        let watched = Watched::new(&desk);
+        let author = desk.repository("author");
+        author.commit_link_beside_an_empty_folder(link, folder, &watched.target(), "caf\u{e9}");
+        let clone = desk.clone_of(&author, "clone");
+        let below = desk.at(clone.root().join("caf\u{e9}"));
+        watched.forget();
+
+        for command in ["init", "status"] {
+            below.succeed(&[command]);
+            watched.assert_unopened();
+        }
+    }
 }
 
 /// Another account can lead a folder of its repository to a share, which reading its tip would open.
