@@ -99,12 +99,13 @@ pub(crate) fn refuse_linked_tree(root: &Path) -> Result<(), ProjectError> {
 }
 
 impl<S: Store, V: VersionControl> Project<S, V> {
-    /// [`refuse_tracked_state`] again, before a file of the local state is read during a session.
-    /// A pull made meanwhile can have brought one.
+    /// Refuses, as at the opening, a local state that a repository tracks, before a file of it is read during a
+    /// session. A pull made meanwhile can have brought one.
     ///
     /// # Errors
     ///
-    /// The errors of [`refuse_tracked_state`].
+    /// [`ProjectError::LocalStateTracked`] with what is tracked, [`ProjectError::LocalStateRepository`], and the
+    /// errors of reading the repositories.
     pub fn refuse_received_state(&self) -> Result<(), ProjectError> {
         refuse_tracked_state(&self.root, &self.version_control)
     }

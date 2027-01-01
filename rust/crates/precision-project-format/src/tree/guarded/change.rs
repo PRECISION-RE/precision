@@ -467,8 +467,8 @@ fn tell_what_is_not_carried(target: &Path, left: &NotCarried) {
 ///
 /// # Errors
 ///
-/// [`FileChangeRefusal::RightsNotCarried`](crate::tree::FileChangeRefusal::RightsNotCarried) or
-/// [`FileChangeRefusal::Denied`](crate::tree::FileChangeRefusal::Denied) inside the error,
+/// [`FileChangeRefusal::RightsNotCarried`] or
+/// [`FileChangeRefusal::Denied`] inside the error,
 /// and the errors of the file system.
 pub fn check_replaceable(path: &Path) -> io::Result<()> {
     let target = existing_target(path)?;
