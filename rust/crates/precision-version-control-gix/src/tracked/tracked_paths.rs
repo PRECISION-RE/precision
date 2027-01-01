@@ -19,6 +19,8 @@ impl GixVersionControl {
     /// The repository of the project answers, then each repository above it.
     /// A project made in a folder of a cloned repository has a repository of its own, and what came with the clone
     /// is tracked by the one above.
+    /// A link at `folder` is asked about as the entry it is, and followed only when nothing tracks it: it is then the
+    /// user's own, and the folder it leads to answers.
     pub(crate) fn tracked_paths(
         &self,
         folder: &Path,
@@ -28,13 +30,24 @@ impl GixVersionControl {
         };
         let parent = real(parent)?;
         let named = parent.join(name);
-        let mut targets = vec![named.clone()];
-        // A folder that is a link also answers for the folder it leads to.
-        if let Ok(used) = real(&named)
-            && used != named
+        let held = self.held_along(&parent, &named)?;
+        if !held.is_empty()
+            || !fs::symlink_metadata(&named).is_ok_and(|entry| entry.file_type().is_symlink())
         {
-            targets.push(used);
+            return Ok(held);
         }
+        let Ok(used) = real(&named) else {
+            return Ok(held);
+        };
+        self.held_along(&parent, &used)
+    }
+
+    /// What the repositories that hold `parent` track of `target`, whose folders no link leads to.
+    fn held_along(
+        &self,
+        parent: &Path,
+        target: &Path,
+    ) -> Result<Vec<TrackedPath>, VersionControlError> {
         let own = real(&self.root)?;
         let mut found = Found::default();
         for working_tree in parent.ancestors() {
@@ -53,25 +66,22 @@ impl GixVersionControl {
                     continue;
                 }
             }
-            let ways: Vec<Way<'_>> = targets
-                .iter()
-                .filter_map(|target| target.strip_prefix(working_tree).ok())
+            let Some(way) = target
+                .strip_prefix(working_tree)
+                .ok()
                 .filter(|relative| !relative.as_os_str().is_empty())
                 .map(|relative| Way::new(working_tree, relative))
-                .collect();
-            if ways.is_empty() {
+            else {
                 continue;
-            }
+            };
             let judged = if working_tree == own {
                 Judged::own(self.repo(), working_tree)
             } else {
                 self.above(working_tree)?
             };
-            for way in &ways {
-                judged.add(way, &mut found, &mut |cause| {
-                    self.tell_once(working_tree, cause);
-                })?;
-            }
+            judged.add(&way, &mut found, &mut |cause| {
+                self.tell_once(working_tree, cause);
+            })?;
         }
         Ok(found.into_paths())
     }

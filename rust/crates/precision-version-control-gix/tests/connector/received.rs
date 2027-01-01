@@ -469,3 +469,54 @@ fn a_spelling_of_the_folder_is_found_beside_names_that_are_paths() {
         assert!(found[0].in_index && found[0].in_tip, "{found:?}");
     }
 }
+
+/// A tracked link is told as the entry it is, and the folder it leads to is never asked about.
+#[test]
+fn a_tracked_link_at_the_local_state_is_answered_without_being_followed() {
+    let repository = TestRepository::new();
+    let root = repository.root();
+    stage(root, "kept/inputs.json", "100644", "{}");
+    stage(root, ".precision", "120000", "kept");
+    fs::create_dir_all(root.join("kept")).unwrap();
+    link(&root.join(LOCAL_STATE_DIRECTORY), &root.join("kept"));
+
+    let found: Vec<String> = tracked(&repository.connector, root)
+        .into_iter()
+        .map(|held| held.path)
+        .collect();
+    assert_eq!(found, [".precision"]);
+}
+
+#[test]
+fn a_link_of_the_user_into_what_the_repository_tracks_answers_for_the_folder_it_leads_to() {
+    let repository = TestRepository::new();
+    let root = repository.root();
+    stage(root, "kept/inputs.json", "100644", "{}");
+    fs::create_dir_all(root.join("kept")).unwrap();
+    link(&root.join(LOCAL_STATE_DIRECTORY), &root.join("kept"));
+
+    let found: Vec<String> = tracked(&repository.connector, root)
+        .into_iter()
+        .map(|held| held.path)
+        .collect();
+    assert_eq!(found, ["kept"]);
+}
+
+/// A tree can record a folder under a name that the disk gives to a link of another entry: git leaves no empty folder,
+/// so the link stands alone there. Its target is the local state itself, which following it would find tracked.
+#[test]
+fn a_link_where_a_recorded_folder_would_stand_is_not_followed() {
+    let repository = TestRepository::new();
+    let root = repository.root();
+    let state = root.join(LOCAL_STATE_DIRECTORY);
+    fs::create_dir_all(&state).unwrap();
+    let blob = git_fed(root, &["hash-object", "-w", "--stdin"], b"{}");
+    let empty = git_fed(root, &["mktree"], b"");
+    let entries = format!("120000 blob {blob}\tA~\x00040000 tree {empty}\ta~\0");
+    let tree = git_fed(root, &["mktree", "-z"], entries.as_bytes());
+    let commit = git(root, &["commit-tree", "-m", "a link and a folder", &tree]);
+    git(root, &["update-ref", "HEAD", commit.trim()]);
+    link(&root.join("A~"), &state);
+
+    assert_eq!(tracked(&repository.connector, root), []);
+}

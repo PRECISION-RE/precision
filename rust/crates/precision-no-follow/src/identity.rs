@@ -14,18 +14,6 @@ pub fn same_entry(first: &Path, second: &Path) -> io::Result<bool> {
     })
 }
 
-/// Whether both paths lead to one folder, links followed.
-///
-/// # Errors
-///
-/// The errors of [`same_entry`].
-pub fn same_folder(first: &Path, second: &Path) -> io::Result<bool> {
-    Ok(match (folder(first)?, folder(second)?) {
-        (Some(first), Some(second)) => first == second,
-        _ => false,
-    })
-}
-
 /// No entry for an answer that says the name leads nowhere, or that no entry could have it.
 /// A name the system says it cannot hold was not written there by anything.
 fn absent<Found>(error: io::Error) -> io::Result<Option<Found>> {
@@ -67,14 +55,6 @@ fn entry(path: &Path) -> io::Result<Option<Identity>> {
     }
 }
 
-#[cfg(unix)]
-fn folder(path: &Path) -> io::Result<Option<Identity>> {
-    match std::fs::metadata(path) {
-        Ok(metadata) => Ok(metadata.is_dir().then(|| identity_of(&metadata))),
-        Err(error) => absent(error),
-    }
-}
-
 #[cfg(windows)]
 type Identity = same_file::Handle;
 
@@ -102,15 +82,4 @@ fn entry(path: &Path) -> io::Result<Option<Identity>> {
         path,
         FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
     )
-}
-
-#[cfg(windows)]
-fn folder(path: &Path) -> io::Result<Option<Identity>> {
-    use crate::constants::FILE_FLAG_BACKUP_SEMANTICS;
-
-    match std::fs::metadata(path) {
-        Ok(metadata) if metadata.is_dir() => identified(path, FILE_FLAG_BACKUP_SEMANTICS),
-        Ok(_) => Ok(None),
-        Err(error) => absent(error),
-    }
 }

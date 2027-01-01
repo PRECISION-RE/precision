@@ -24,6 +24,6 @@ mod reader;
 pub use error::{LinkRefused, LookError};
 pub use folder::Folder;
 pub use held::{Held, hold, hold_for_writing};
-pub use identity::{same_entry, same_folder};
+pub use identity::same_entry;
 pub use look::{look, look_below, open, open_file};
 pub use reader::Reader;

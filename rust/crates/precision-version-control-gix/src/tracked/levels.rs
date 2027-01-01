@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Component, Path};
 
 use gix::ObjectId;
 use gix::bstr::{BStr, BString, ByteSlice};
@@ -34,15 +34,22 @@ pub(super) struct Reached {
     pub(super) folder: bool,
 }
 
-/// How far a walk has come: the bytes the repository records, and where git writes them.
+/// How far a walk has come: the bytes the repository records.
 #[derive(Clone)]
 struct Spelled {
     recorded: Vec<u8>,
-    written: PathBuf,
     folder: bool,
 }
 
 impl Spelled {
+    /// Where every walk starts: at the working tree, which is a folder.
+    const fn start() -> Self {
+        Self {
+            recorded: Vec::new(),
+            folder: true,
+        }
+    }
+
     fn reached(self) -> Reached {
         Reached {
             path: String::from_utf8_lossy(&self.recorded).into_owned(),
@@ -69,17 +76,9 @@ impl<'path> Way<'path> {
         }
     }
 
-    fn start(&self) -> Spelled {
-        Spelled {
-            recorded: Vec::new(),
-            written: self.working_tree.to_path_buf(),
-            folder: true,
-        }
-    }
-
     /// The entries of `paths`, those of an index, that the file system reads as the folder.
     pub(super) fn in_index(&self, paths: Vec<&BStr>) -> Vec<Reached> {
-        let mut frontier = vec![(self.start(), paths)];
+        let mut frontier = vec![(Spelled::start(), paths)];
         for depth in 0..self.names.len() {
             let mut next = Vec::new();
             for (spelled, paths) in frontier {
@@ -124,7 +123,7 @@ impl<'path> Way<'path> {
         root: ObjectId,
         mut entries: impl FnMut(ObjectId) -> Result<Vec<Entry>, E>,
     ) -> Result<Vec<Reached>, E> {
-        let mut frontier = vec![(self.start(), Some(root))];
+        let mut frontier = vec![(Spelled::start(), Some(root))];
         for depth in 0..self.names.len() {
             let mut next = Vec::new();
             for (spelled, tree) in frontier {
@@ -177,23 +176,20 @@ impl<'path> Way<'path> {
             recorded.push(PATH_SEPARATOR);
         }
         recorded.extend_from_slice(name);
-        let below = Spelled {
-            recorded,
-            written: spelled.written.join(&written),
-            folder,
-        };
+        let below = Spelled { recorded, folder };
         // The same spelling needs no look at the disk.
-        if written == *self.names.get(depth)? {
+        let expected = *self.names.get(depth)?;
+        if written == expected {
             return Some(below);
         }
-        let mut expected = self.working_tree.to_path_buf();
-        expected.extend(self.names.iter().take(depth + 1));
-        // What the file system cannot be asked about counts as the folder.
-        let entry =
-            last && precision_no_follow::same_entry(&below.written, &expected).unwrap_or(true);
-        let leads =
-            folder && precision_no_follow::same_folder(&below.written, &expected).unwrap_or(true);
-        (entry || leads).then_some(below)
+        // Both are asked below the folders of the way, which are real ones, never below a spelling of the author.
+        // The entries are compared, no link followed: a link that stands where a recorded folder would is not that
+        // folder. What the file system cannot be asked about counts as the folder.
+        let mut parent = self.working_tree.to_path_buf();
+        parent.extend(self.names.iter().take(depth));
+        precision_no_follow::same_entry(&parent.join(&written), &parent.join(expected))
+            .unwrap_or(true)
+            .then_some(below)
     }
 }
 

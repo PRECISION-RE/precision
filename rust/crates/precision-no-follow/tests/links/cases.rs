@@ -5,7 +5,7 @@ use std::path::Path;
 
 use precision_no_follow::{
     Folder, LinkRefused, LookError, Reader, hold, hold_for_writing, look, look_below, open,
-    open_file, same_entry, same_folder,
+    open_file, same_entry,
 };
 
 /// A link to a folder that needs no right of its own: a junction on Windows, a symbolic link elsewhere.
@@ -179,7 +179,6 @@ fn entries_are_told_apart_by_what_the_system_holds_not_by_their_spelling() {
     let link = root.join("link");
     link_folder(&link, &root.join("tree"));
     assert!(!same_entry(&link, &root.join("tree")).unwrap());
-    assert!(same_folder(&link, &root.join("tree")).unwrap());
     #[cfg(windows)]
     for spelling in ["TREE", "tree.", "tree::$INDEX_ALLOCATION"] {
         assert!(
@@ -232,5 +231,4 @@ fn a_name_the_system_cannot_hold_is_the_name_of_no_entry() {
     // Longer than a name can be, on every system this runs on.
     let long = root.join("é".repeat(260));
     assert!(!same_entry(&root.join("tree"), &long).unwrap());
-    assert!(!same_folder(&root.join("tree"), &long).unwrap());
 }
