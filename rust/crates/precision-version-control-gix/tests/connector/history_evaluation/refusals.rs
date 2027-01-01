@@ -9,6 +9,7 @@ use crate::common::{loose_object, make_writable};
 
 #[test]
 fn missing_and_malformed_commits_never_report_a_complete_walk() {
+    isolate!();
     let (repository, base) = repository();
     let unknown = RevisionId::new("a".repeat(40)).unwrap();
     let missing_parent = commit(&repository, std::slice::from_ref(&base), "missing parent");
@@ -71,6 +72,7 @@ fn missing_and_malformed_commits_never_report_a_complete_walk() {
 
 #[test]
 fn a_shallow_frontier_is_incomplete_until_an_exact_certificate_covers_it() {
+    isolate!();
     let (repository, base) = repository();
     let first = commit(&repository, std::slice::from_ref(&base), "first");
     let second = commit(&repository, std::slice::from_ref(&base), "second");
@@ -105,6 +107,7 @@ fn a_shallow_frontier_is_incomplete_until_an_exact_certificate_covers_it() {
 
 #[test]
 fn historical_files_admit_the_header_before_a_damaged_large_blob_body() {
+    isolate!();
     let (repository, _) = repository();
     repository.write("precision/large", &"x".repeat(1_048_576));
     repository.git_output(&["add", "precision/large"]);
@@ -140,6 +143,7 @@ fn historical_files_admit_the_header_before_a_damaged_large_blob_body() {
 
 #[test]
 fn historical_reads_refuse_links_trees_submodules_and_missing_blobs() {
+    isolate!();
     let (repository, base) = repository();
     let blob = repository.git_output(&["rev-parse", "HEAD:precision/project.json"]);
     for (mode, object, path) in [

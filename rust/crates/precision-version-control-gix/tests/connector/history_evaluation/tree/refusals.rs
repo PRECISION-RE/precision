@@ -10,6 +10,7 @@ use crate::common::{TestRepository, loose_object, make_writable};
 
 #[test]
 fn a_non_tree_project_root_is_a_typed_refusal_before_any_callback() {
+    isolate!();
     let repository = TestRepository::new();
     let blob = raw_object(&repository, "blob", b"root body");
     let empty = tree(&repository, &[]);
@@ -34,6 +35,7 @@ fn a_non_tree_project_root_is_a_typed_refusal_before_any_callback() {
 
 #[test]
 fn links_and_gitlinks_inside_the_project_are_never_reported_as_regular_files() {
+    isolate!();
     let repository = TestRepository::new();
     let blob = raw_object(&repository, "blob", b"target");
     let empty = tree(&repository, &[]);
@@ -58,6 +60,7 @@ fn links_and_gitlinks_inside_the_project_are_never_reported_as_regular_files() {
 
 #[test]
 fn invalid_encoded_file_and_directory_names_retain_exact_bytes_and_source() {
+    isolate!();
     let repository = TestRepository::new();
     let blob = raw_object(&repository, "blob", b"body");
     let empty = tree(&repository, &[]);
@@ -77,6 +80,7 @@ fn invalid_encoded_file_and_directory_names_retain_exact_bytes_and_source() {
 
 #[test]
 fn every_raw_tree_name_must_be_one_canonical_component() {
+    isolate!();
     let repository = TestRepository::new();
     let blob = raw_object(&repository, "blob", b"body");
     let empty = tree(&repository, &[]);
@@ -103,6 +107,7 @@ fn every_raw_tree_name_must_be_one_canonical_component() {
 
 #[test]
 fn missing_or_malformed_tree_objects_never_report_success_and_keep_the_cause() {
+    isolate!();
     let repository = TestRepository::new();
     let missing = RevisionId::new("a".repeat(40)).unwrap();
     let malformed = raw_object(&repository, "tree", b"malformed tree");
@@ -136,6 +141,7 @@ fn missing_or_malformed_tree_objects_never_report_success_and_keep_the_cause() {
 
 #[test]
 fn a_typed_entry_refusal_after_valid_visits_does_not_become_a_complete_walk() {
+    isolate!();
     let repository = TestRepository::new();
     let blob = raw_object(&repository, "blob", b"body");
     let project = tree(
@@ -159,6 +165,7 @@ fn a_typed_entry_refusal_after_valid_visits_does_not_become_a_complete_walk() {
 
 #[test]
 fn caller_stop_precedes_a_later_unreadable_subtree_without_claiming_completion() {
+    isolate!();
     let repository = TestRepository::new();
     let blob = raw_object(&repository, "blob", b"body");
     let missing = RevisionId::new("a".repeat(40)).unwrap();
@@ -187,6 +194,7 @@ fn caller_stop_precedes_a_later_unreadable_subtree_without_claiming_completion()
 
 #[test]
 fn descriptor_traversal_never_loads_blob_bodies_and_content_reads_keep_their_admission() {
+    isolate!();
     let repository = TestRepository::new();
     let blob = raw_object(&repository, "blob", b"body");
     let project = tree(&repository, &[(0o100_644, b"file", &blob)]);

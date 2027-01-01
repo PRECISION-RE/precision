@@ -29,6 +29,7 @@ impl TestRepository {
     /// The workstation signs every commit through its global configuration, so every test repository turns
     /// signing off in its own configuration.
     pub(crate) fn new() -> Self {
+        assert_isolated();
         let directory = tempfile::tempdir().unwrap();
         drop(
             GixVersionControl::initialize(
@@ -158,7 +159,16 @@ impl TestRepository {
     }
 }
 
+/// Fails a test that did not start with `isolate!()` before it reaches a repository.
+fn assert_isolated() {
+    assert!(
+        crate::isolation::isolated(),
+        "a test of the connector starts with isolate!()"
+    );
+}
+
 pub(crate) fn git_in(directory: &Path, arguments: &[&str]) -> Output {
+    assert_isolated();
     Command::new("git")
         .args(arguments)
         .current_dir(directory)

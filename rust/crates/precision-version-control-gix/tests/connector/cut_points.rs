@@ -19,6 +19,7 @@ fn cut_at(repository: &TestRepository, hook: &Arc<CutAt>) -> GixVersionControl {
 
 #[test]
 fn a_crash_after_the_objects_are_written_leaves_no_reference_moved() {
+    isolate!();
     let repository = TestRepository::new();
     populate(&repository);
     let hook = Arc::new(CutAt::new(CHECKPOINT_OBJECTS_WRITTEN));
@@ -43,6 +44,7 @@ fn a_crash_after_the_objects_are_written_leaves_no_reference_moved() {
 
 #[test]
 fn a_checkpoint_made_after_such_a_crash_succeeds() {
+    isolate!();
     let repository = TestRepository::new();
     populate(&repository);
     let hook = Arc::new(CutAt::new(CHECKPOINT_OBJECTS_WRITTEN));
@@ -60,6 +62,7 @@ fn a_checkpoint_made_after_such_a_crash_succeeds() {
 
 #[test]
 fn a_crash_after_the_branch_moved_and_before_the_flush_is_finished_by_repeating_the_advance() {
+    isolate!();
     let repository = TestRepository::new();
     populate(&repository);
     let hook = Arc::new(CutAt::new(CHECKPOINT_REF_MOVED_BEFORE_FLUSH));
@@ -84,6 +87,7 @@ fn a_crash_after_the_branch_moved_and_before_the_flush_is_finished_by_repeating_
 
 #[test]
 fn the_cut_fires_once_and_later_runs_pass() {
+    isolate!();
     let repository = TestRepository::new();
     populate(&repository);
     let hook = Arc::new(CutAt::new(CHECKPOINT_OBJECTS_WRITTEN));

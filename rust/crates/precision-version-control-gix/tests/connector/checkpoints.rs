@@ -9,6 +9,7 @@ use crate::common::{TestRepository, identity, populate};
 
 #[test]
 fn a_first_checkpoint_is_a_sound_commit_with_a_clean_working_tree() {
+    isolate!();
     let repository = TestRepository::new();
     populate(&repository);
 
@@ -40,6 +41,7 @@ fn a_first_checkpoint_is_a_sound_commit_with_a_clean_working_tree() {
 
 #[test]
 fn an_evaluated_checkpoint_revision_survives_git_storage_and_connector_reopen() {
+    isolate!();
     for level in TrackingLevel::ALL {
         let repository = TestRepository::new();
         populate(&repository);
@@ -77,6 +79,7 @@ fn an_evaluated_checkpoint_revision_survives_git_storage_and_connector_reopen() 
 
 #[test]
 fn the_commit_is_made_under_the_identity_of_the_request_with_the_trailers_of_the_level() {
+    isolate!();
     let repository = TestRepository::new();
     populate(&repository);
 
@@ -101,6 +104,7 @@ fn the_commit_is_made_under_the_identity_of_the_request_with_the_trailers_of_the
 
 #[test]
 fn each_tracking_level_writes_exactly_its_trailers() {
+    isolate!();
     let expected = [
         (
             TrackingLevel::Complete,
@@ -148,6 +152,7 @@ fn each_tracking_level_writes_exactly_its_trailers() {
 
 #[test]
 fn a_second_checkpoint_builds_on_the_first_and_follows_additions_changes_and_deletions() {
+    isolate!();
     let repository = TestRepository::new();
     populate(&repository);
     let first = repository.checkpoint(&repository.request_at(TrackingLevel::Complete, 1, 3));
@@ -179,6 +184,7 @@ fn a_second_checkpoint_builds_on_the_first_and_follows_additions_changes_and_del
 
 #[test]
 fn files_outside_the_project_tree_are_left_as_they_are_in_the_commit_and_the_index() {
+    isolate!();
     let repository = TestRepository::new();
     repository.write("notes.txt", "the user's own file\n");
     repository.git_output(&["add", "notes.txt"]);
@@ -201,6 +207,7 @@ fn files_outside_the_project_tree_are_left_as_they_are_in_the_commit_and_the_ind
 
 #[test]
 fn a_checkpoint_with_no_change_of_the_tree_is_still_a_commit() {
+    isolate!();
     let repository = TestRepository::new();
     populate(&repository);
     let first = repository.checkpoint(&repository.request_at(TrackingLevel::Complete, 1, 3));
@@ -214,6 +221,7 @@ fn a_checkpoint_with_no_change_of_the_tree_is_still_a_commit() {
 
 #[test]
 fn the_trailers_of_a_written_checkpoint_are_read_back_from_the_history() {
+    isolate!();
     let repository = TestRepository::new();
     populate(&repository);
     let request = repository.request_at(TrackingLevel::Reduced, 7, 9);
@@ -231,6 +239,7 @@ fn the_trailers_of_a_written_checkpoint_are_read_back_from_the_history() {
 
 #[test]
 fn a_checkpoint_made_while_the_branch_is_detached_is_refused() {
+    isolate!();
     let repository = TestRepository::new();
     populate(&repository);
     repository.checkpoint(&repository.request());
@@ -249,6 +258,7 @@ fn a_checkpoint_made_while_the_branch_is_detached_is_refused() {
 
 #[test]
 fn the_files_written_survive_a_hard_reset_to_the_commit() {
+    isolate!();
     let repository = TestRepository::new();
     populate(&repository);
     repository.checkpoint(&repository.request());

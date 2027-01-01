@@ -16,6 +16,7 @@ fn written_checkpoint(repository: &TestRepository) -> precision_version_control:
 
 #[test]
 fn a_complete_checkpoint_validates() {
+    isolate!();
     let repository = TestRepository::new();
     let written = written_checkpoint(&repository);
     repository.connector.validate_checkpoint(&written).unwrap();
@@ -23,6 +24,7 @@ fn a_complete_checkpoint_validates() {
 
 #[test]
 fn a_missing_blob_is_found_and_named() {
+    isolate!();
     let repository = TestRepository::new();
     let written = written_checkpoint(&repository);
     let blob = repository.git_output(&[
@@ -50,6 +52,7 @@ fn a_missing_blob_is_found_and_named() {
 
 #[test]
 fn a_truncated_object_is_found() {
+    isolate!();
     let repository = TestRepository::new();
     let written = written_checkpoint(&repository);
     let path = loose_object(repository.root(), written.tree().as_str());
@@ -70,6 +73,7 @@ fn a_truncated_object_is_found() {
 
 #[test]
 fn an_object_that_does_not_hash_to_its_name_is_found() {
+    isolate!();
     let repository = TestRepository::new();
     let written = written_checkpoint(&repository);
     let blob = repository.git_output(&["hash-object", "precision/project.json"]);
@@ -97,6 +101,7 @@ fn an_object_that_does_not_hash_to_its_name_is_found() {
 
 #[test]
 fn a_file_changed_after_the_request_is_not_in_the_commit_and_reads_as_modified() {
+    isolate!();
     let repository = TestRepository::new();
     populate(&repository);
     let request = repository.request();
@@ -120,6 +125,7 @@ fn a_file_changed_after_the_request_is_not_in_the_commit_and_reads_as_modified()
 
 #[test]
 fn a_file_added_after_the_request_stays_out_of_the_commit_and_untracked() {
+    isolate!();
     let repository = TestRepository::new();
     populate(&repository);
     let request = repository.request();
@@ -142,6 +148,7 @@ fn a_file_added_after_the_request_stays_out_of_the_commit_and_untracked() {
 
 #[test]
 fn a_file_removed_after_the_request_is_in_the_commit_and_reads_as_deleted() {
+    isolate!();
     let repository = TestRepository::new();
     populate(&repository);
     let request = repository.request();
@@ -161,6 +168,7 @@ fn a_file_removed_after_the_request_is_in_the_commit_and_reads_as_deleted() {
 
 #[test]
 fn the_commit_holds_exactly_the_files_of_the_request() {
+    isolate!();
     let repository = TestRepository::new();
     let request = TestRepository::request_with(vec![
         CheckpointFile::new("precision/b.json", b"b\n".to_vec()),
@@ -189,6 +197,7 @@ fn the_commit_holds_exactly_the_files_of_the_request() {
 
 #[test]
 fn a_path_outside_the_project_tree_is_refused_before_anything_is_written() {
+    isolate!();
     let repository = TestRepository::new();
     for path in [
         "outside.json",
@@ -215,6 +224,7 @@ fn a_path_outside_the_project_tree_is_refused_before_anything_is_written() {
 
 #[test]
 fn a_path_given_twice_is_refused() {
+    isolate!();
     let repository = TestRepository::new();
     let request = TestRepository::request_with(vec![
         CheckpointFile::new("precision/a.json", b"one\n".to_vec()),
@@ -231,6 +241,7 @@ fn a_path_given_twice_is_refused() {
 
 #[test]
 fn advancing_a_branch_that_another_commit_moved_is_refused() {
+    isolate!();
     let repository = TestRepository::new();
     let written = written_checkpoint(&repository);
     repository.write("other.txt", "committed by someone else\n");
@@ -244,6 +255,7 @@ fn advancing_a_branch_that_another_commit_moved_is_refused() {
 
 #[test]
 fn advancing_twice_repeats_the_flushes_and_changes_nothing() {
+    isolate!();
     let repository = TestRepository::new();
     let written = written_checkpoint(&repository);
     repository.connector.advance(&written).unwrap();
@@ -263,6 +275,7 @@ fn advancing_twice_repeats_the_flushes_and_changes_nothing() {
 
 #[test]
 fn a_checkpoint_already_in_the_repository_is_described_from_its_commit() {
+    isolate!();
     let repository = TestRepository::new();
     populate(&repository);
     let first = repository.checkpoint(&repository.request());
@@ -283,6 +296,7 @@ fn a_checkpoint_already_in_the_repository_is_described_from_its_commit() {
 
 #[test]
 fn a_commit_in_the_repository_validates_whatever_became_of_the_working_tree() {
+    isolate!();
     let repository = TestRepository::new();
     populate(&repository);
     let written = repository.checkpoint(&repository.request());
@@ -305,6 +319,7 @@ fn a_commit_in_the_repository_validates_whatever_became_of_the_working_tree() {
 
 #[test]
 fn a_commit_with_a_missing_object_does_not_validate() {
+    isolate!();
     let repository = TestRepository::new();
     populate(&repository);
     let written = repository.checkpoint(&repository.request());

@@ -7,6 +7,7 @@ use crate::common::{TestRepository, populate};
 
 #[test]
 fn a_repository_without_commit_has_no_tip_and_no_history() {
+    isolate!();
     let repository = TestRepository::new();
     assert_eq!(repository.connector.tip().unwrap(), None);
     assert_eq!(repository.connector.history(10).unwrap(), []);
@@ -14,6 +15,7 @@ fn a_repository_without_commit_has_no_tip_and_no_history() {
 
 #[test]
 fn before_the_first_checkpoint_every_project_file_is_changed() {
+    isolate!();
     let repository = TestRepository::new();
     populate(&repository);
 
@@ -29,6 +31,7 @@ fn before_the_first_checkpoint_every_project_file_is_changed() {
 
 #[test]
 fn right_after_a_checkpoint_the_tree_is_clean() {
+    isolate!();
     let repository = TestRepository::new();
     populate(&repository);
     repository.checkpoint(&repository.request());
@@ -38,6 +41,7 @@ fn right_after_a_checkpoint_the_tree_is_clean() {
 
 #[test]
 fn modified_added_and_deleted_files_are_listed_sorted() {
+    isolate!();
     let repository = TestRepository::new();
     populate(&repository);
     repository.checkpoint(&repository.request());
@@ -62,6 +66,7 @@ fn modified_added_and_deleted_files_are_listed_sorted() {
 
 #[test]
 fn the_history_lists_the_commits_from_the_tip_with_their_attribution() {
+    isolate!();
     let repository = TestRepository::new();
     populate(&repository);
     let first = repository.checkpoint(&repository.request_at(TrackingLevel::Complete, 1, 2));
@@ -85,6 +90,7 @@ fn the_history_lists_the_commits_from_the_tip_with_their_attribution() {
 
 #[test]
 fn the_connector_declares_what_it_can_do_and_not_what_it_cannot() {
+    isolate!();
     let repository = TestRepository::new();
     let capabilities = repository.connector.capabilities();
 

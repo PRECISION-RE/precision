@@ -10,6 +10,7 @@ use crate::constants::LOCAL_STATE_DIRECTORY;
 
 #[test]
 fn a_new_repository_gets_the_ignore_line_the_attributes_and_the_merge_driver() {
+    isolate!();
     let repository = TestRepository::new();
 
     let ignore = fs::read_to_string(repository.root().join(".gitignore")).unwrap();
@@ -36,6 +37,7 @@ fn a_new_repository_gets_the_ignore_line_the_attributes_and_the_merge_driver() {
 
 #[test]
 fn git_applies_the_driver_to_the_project_tree_and_ignores_the_local_state() {
+    isolate!();
     let repository = TestRepository::new();
     let entity = "precision/entities/runtime_image/000000000040/1000.jsonl";
 
@@ -50,6 +52,7 @@ fn git_applies_the_driver_to_the_project_tree_and_ignores_the_local_state() {
 
 #[test]
 fn installing_twice_changes_nothing() {
+    isolate!();
     let repository = TestRepository::new();
     let before_ignore = fs::read_to_string(repository.root().join(".gitignore")).unwrap();
     let before_attributes = fs::read_to_string(repository.root().join(".gitattributes")).unwrap();
@@ -80,6 +83,7 @@ fn installing_twice_changes_nothing() {
 
 #[test]
 fn the_lines_of_the_user_are_kept_when_the_setup_adds_its_own() {
+    isolate!();
     let directory = tempfile::tempdir().unwrap();
     fs::write(directory.path().join(".gitignore"), "target/").unwrap();
     fs::write(directory.path().join(".gitattributes"), "*.png binary\n").unwrap();
@@ -102,6 +106,7 @@ fn the_lines_of_the_user_are_kept_when_the_setup_adds_its_own() {
 
 #[test]
 fn a_held_ignore_lock_writes_nothing_and_refuses_the_install() {
+    isolate!();
     let directory = tempfile::tempdir().unwrap();
     fs::write(directory.path().join(".gitignore"), "target/\n").unwrap();
     fs::write(directory.path().join(".gitignore.lock"), b"").unwrap();
@@ -120,6 +125,7 @@ fn a_held_ignore_lock_writes_nothing_and_refuses_the_install() {
 
 #[test]
 fn a_directory_without_a_repository_is_not_a_repository() {
+    isolate!();
     let directory = tempfile::tempdir().unwrap();
 
     let refused = GixVersionControl::open(directory.path());
@@ -132,6 +138,7 @@ fn a_directory_without_a_repository_is_not_a_repository() {
 
 #[test]
 fn a_repository_entry_the_library_cannot_open_is_a_failure_with_its_cause() {
+    isolate!();
     let directory = tempfile::tempdir().unwrap();
     fs::write(directory.path().join(".git"), "this is not a repository").unwrap();
 
@@ -150,6 +157,7 @@ fn a_repository_entry_the_library_cannot_open_is_a_failure_with_its_cause() {
 
 #[test]
 fn the_ignore_line_names_the_state_directory_the_caller_hands_over() {
+    isolate!();
     let directory = tempfile::tempdir().unwrap();
 
     GixVersionControl::initialize(
@@ -166,12 +174,14 @@ fn the_ignore_line_names_the_state_directory_the_caller_hands_over() {
 
 #[test]
 fn a_directory_that_is_not_a_repository_is_not_opened() {
+    isolate!();
     let directory = tempfile::tempdir().unwrap();
     assert!(GixVersionControl::open(directory.path()).is_err());
 }
 
 #[test]
 fn a_repository_metadata_failure_is_preserved_when_opening_and_initializing() {
+    isolate!();
     let directory = tempfile::tempdir().unwrap();
     let invalid = directory.path().join("invalid\0path");
 
@@ -193,6 +203,7 @@ fn a_repository_metadata_failure_is_preserved_when_opening_and_initializing() {
 #[cfg(unix)]
 #[test]
 fn a_dangling_repository_link_is_damaged_rather_than_absent() {
+    isolate!();
     let directory = tempfile::tempdir().unwrap();
     let entry = directory.path().join(".git");
     std::os::unix::fs::symlink(directory.path().join("absent"), &entry).unwrap();

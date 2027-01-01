@@ -4,6 +4,7 @@ use super::common::repository;
 
 #[test]
 fn metadata_retains_original_author_committer_times_offsets_and_tree() {
+    isolate!();
     let (repository, revision) = repository();
     let metadata = repository.connector.commit_metadata(&revision).unwrap();
     assert_eq!(metadata.id(), &revision);
@@ -35,6 +36,7 @@ fn metadata_retains_original_author_committer_times_offsets_and_tree() {
 
 #[test]
 fn historical_project_reads_distinguish_absence_size_refusal_and_path_refusal() {
+    isolate!();
     let (repository, revision) = repository();
     let bytes = b"{\"format\":\"0.0.0\"}\n";
     let exact = bytes.len() as u64;
@@ -76,6 +78,7 @@ fn historical_project_reads_distinguish_absence_size_refusal_and_path_refusal() 
 
 #[test]
 fn historical_reads_ignore_the_index_and_working_tree_and_admit_empty_files() {
+    isolate!();
     let (repository, revision) = repository();
     repository.write("precision/project.json", "changed outside the commit");
     repository.git_output(&["add", "precision/project.json"]);

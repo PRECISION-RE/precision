@@ -70,6 +70,7 @@ fn tracked(connector: &GixVersionControl, root: &Path) -> Vec<TrackedPath> {
 
 #[test]
 fn a_tracked_local_state_is_found_in_the_index_and_in_the_tip() {
+    isolate!();
     let repository = TestRepository::new();
     let root = repository.root();
     fs::create_dir_all(root.join(LOCAL_STATE_DIRECTORY)).unwrap();
@@ -93,6 +94,7 @@ fn a_tracked_local_state_is_found_in_the_index_and_in_the_tip() {
 
 #[test]
 fn a_spelling_the_file_system_reads_as_the_folder_is_the_folder() {
+    isolate!();
     let repository = TestRepository::new();
     let root = repository.root();
     fs::create_dir_all(root.join(LOCAL_STATE_DIRECTORY)).unwrap();
@@ -117,6 +119,7 @@ fn a_spelling_the_file_system_reads_as_the_folder_is_the_folder() {
 
 #[test]
 fn the_repository_above_a_folder_answers_for_it() {
+    isolate!();
     let outer = tempfile::tempdir().unwrap();
     git(outer.path(), &["init", "-q"]);
     let below = outer.path().join("sub");
@@ -135,6 +138,7 @@ fn the_repository_above_a_folder_answers_for_it() {
 
 #[test]
 fn a_link_of_the_user_at_the_local_state_is_not_tracked() {
+    isolate!();
     let repository = TestRepository::new();
     let root = repository.root();
     let elsewhere = tempfile::tempdir().unwrap();
@@ -147,6 +151,7 @@ fn a_link_of_the_user_at_the_local_state_is_not_tracked() {
 
 #[test]
 fn a_checkpoint_reads_no_managed_file_through_a_link() {
+    isolate!();
     let repository = TestRepository::new();
     let root = repository.root();
     repository.write("precision/project.json", "{}\n");
@@ -175,6 +180,7 @@ fn a_checkpoint_reads_no_managed_file_through_a_link() {
 
 #[test]
 fn initialization_creates_nothing_in_a_folder_that_holds_a_linked_project() {
+    isolate!();
     let folder = tempfile::tempdir().unwrap();
     let neighbour = tempfile::tempdir().unwrap();
     link(&folder.path().join("precision"), neighbour.path());
@@ -191,6 +197,7 @@ fn initialization_creates_nothing_in_a_folder_that_holds_a_linked_project() {
 
 #[test]
 fn a_checkpoint_replaces_a_tracked_link_at_the_project_directory_in_the_index() {
+    isolate!();
     let repository = TestRepository::new();
     let root = repository.root();
     stage(root, "precision", "120000", "../neighbour/precision");
@@ -215,6 +222,7 @@ fn a_checkpoint_replaces_a_tracked_link_at_the_project_directory_in_the_index() 
 #[cfg(feature = "fault-injection")]
 #[test]
 fn a_repository_of_another_account_is_refused_whatever_its_own_configuration_says() {
+    isolate!();
     let repository = TestRepository::new();
     let root = repository.root();
     let name = root.display().to_string().replace('\\', "/");
@@ -276,6 +284,7 @@ fn nested_with(options: &[&str]) -> (tempfile::TempDir, GixVersionControl) {
 
 #[test]
 fn a_tree_above_the_project_that_is_not_one_git_records_refuses_it_by_name() {
+    isolate!();
     let (outer, inner) = nested();
     let broken = outer.path().join("broken-tree");
     fs::write(&broken, "not a tree").unwrap();
@@ -305,6 +314,7 @@ fn a_tree_above_the_project_that_is_not_one_git_records_refuses_it_by_name() {
 
 #[test]
 fn a_damaged_index_above_the_project_is_passed_by_and_that_of_the_project_is_not() {
+    isolate!();
     let (outer, inner) = nested();
     let below = outer.path().join("sub");
     fs::write(outer.path().join(".git/index"), "not an index").unwrap();
@@ -325,6 +335,7 @@ fn a_damaged_index_above_the_project_is_passed_by_and_that_of_the_project_is_not
 #[cfg(windows)]
 #[test]
 fn a_name_that_windows_reads_as_the_folder_is_the_folder() {
+    isolate!();
     let repository = TestRepository::new();
     let root = repository.root();
     fs::create_dir_all(root.join(LOCAL_STATE_DIRECTORY)).unwrap();
@@ -336,6 +347,7 @@ fn a_name_that_windows_reads_as_the_folder_is_the_folder() {
 
 #[test]
 fn the_index_above_the_project_is_read_when_only_its_references_cannot_be() {
+    isolate!();
     let probe = tempfile::tempdir().unwrap();
     if !git_in(probe.path(), &["init", "-q", "--ref-format=reftable"])
         .status
@@ -358,6 +370,7 @@ fn the_index_above_the_project_is_read_when_only_its_references_cannot_be() {
 
 #[test]
 fn a_repository_above_the_project_with_sha_256_object_names_is_read() {
+    isolate!();
     let (outer, inner) = nested_with(&["--object-format=sha256"]);
     let below = outer.path().join("sub");
     stage(outer.path(), "sub/.precision/inputs.json", "100644", "{}");
@@ -439,6 +452,7 @@ fn names_that_are_paths(root: &Path) -> Vec<String> {
 
 #[test]
 fn a_recorded_name_that_is_a_path_is_the_name_of_no_entry() {
+    isolate!();
     let repository = TestRepository::new();
     let root = repository.root();
     fs::create_dir_all(root.join(LOCAL_STATE_DIRECTORY)).unwrap();
@@ -454,6 +468,7 @@ fn a_recorded_name_that_is_a_path_is_the_name_of_no_entry() {
 #[cfg(windows)]
 #[test]
 fn a_spelling_of_the_folder_is_found_beside_names_that_are_paths() {
+    isolate!();
     for spelled in [".precision::$INDEX_ALLOCATION", ".precision."] {
         let repository = TestRepository::new();
         let root = repository.root();
@@ -473,6 +488,7 @@ fn a_spelling_of_the_folder_is_found_beside_names_that_are_paths() {
 /// A tracked link is told as the entry it is, and the folder it leads to is never asked about.
 #[test]
 fn a_tracked_link_at_the_local_state_is_answered_without_being_followed() {
+    isolate!();
     let repository = TestRepository::new();
     let root = repository.root();
     stage(root, "kept/inputs.json", "100644", "{}");
@@ -489,6 +505,7 @@ fn a_tracked_link_at_the_local_state_is_answered_without_being_followed() {
 
 #[test]
 fn a_link_of_the_user_into_what_the_repository_tracks_answers_for_the_folder_it_leads_to() {
+    isolate!();
     let repository = TestRepository::new();
     let root = repository.root();
     stage(root, "kept/inputs.json", "100644", "{}");
@@ -506,6 +523,7 @@ fn a_link_of_the_user_into_what_the_repository_tracks_answers_for_the_folder_it_
 /// so the link stands alone there. Its target is the local state itself, which following it would find tracked.
 #[test]
 fn a_link_where_a_recorded_folder_would_stand_is_not_followed() {
+    isolate!();
     let repository = TestRepository::new();
     let root = repository.root();
     let state = root.join(LOCAL_STATE_DIRECTORY);

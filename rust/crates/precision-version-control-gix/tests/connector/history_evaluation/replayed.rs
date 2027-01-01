@@ -6,6 +6,7 @@ use super::common::{commit, repository};
 
 #[test]
 fn actual_cherry_pick_and_rebase_do_not_certify_a_changed_parent() {
+    isolate!();
     for replay in ["cherry-pick", "rebase"] {
         let (repository, base) = repository();
         let first = commit(&repository, std::slice::from_ref(&base), "first");

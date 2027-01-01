@@ -6,6 +6,7 @@ use super::common::{commit, repository};
 
 #[test]
 fn merge_evaluation_is_a_declared_capability() {
+    isolate!();
     let (repository, _) = repository();
     assert!(
         repository
@@ -17,6 +18,7 @@ fn merge_evaluation_is_a_declared_capability() {
 
 #[test]
 fn the_walk_visits_merges_on_all_parent_paths_and_can_stop_between_them() {
+    isolate!();
     let (repository, base) = repository();
     let first = commit(&repository, std::slice::from_ref(&base), "first");
     let second = commit(&repository, std::slice::from_ref(&base), "second");
@@ -46,6 +48,7 @@ fn the_walk_visits_merges_on_all_parent_paths_and_can_stop_between_them() {
 
 #[test]
 fn only_an_exact_evaluated_sole_parent_prunes_the_ancestry() {
+    isolate!();
     let (repository, base) = repository();
     let first = commit(&repository, std::slice::from_ref(&base), "first");
     let second = commit(&repository, std::slice::from_ref(&base), "second");
@@ -103,6 +106,7 @@ fn only_an_exact_evaluated_sole_parent_prunes_the_ancestry() {
 
 #[test]
 fn criss_cross_bases_are_complete_in_either_direction_and_octopus_uses_every_parent() {
+    isolate!();
     let (repository, base) = repository();
     let first = commit(&repository, std::slice::from_ref(&base), "first");
     let second = commit(&repository, std::slice::from_ref(&base), "second");
@@ -137,6 +141,7 @@ fn criss_cross_bases_are_complete_in_either_direction_and_octopus_uses_every_par
 
 #[test]
 fn graph_bases_handle_identity_unrelated_roots_and_commit_graph_caches() {
+    isolate!();
     let (repository, base) = repository();
     let unrelated = commit(&repository, &[], "unrelated root");
     assert_eq!(
@@ -192,6 +197,7 @@ fn graph_bases_handle_identity_unrelated_roots_and_commit_graph_caches() {
 
 #[test]
 fn base_shortcuts_cannot_turn_missing_object_names_into_commits() {
+    isolate!();
     let (repository, base) = repository();
     let missing = precision_version_control::RevisionId::new("a".repeat(40)).unwrap();
     assert!(

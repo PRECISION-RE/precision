@@ -38,6 +38,7 @@ fn operation(repository: &TestRepository) -> Option<GitOperation> {
 
 #[test]
 fn a_repository_with_no_operation_reports_none() {
+    isolate!();
     let repository = diverged();
 
     assert_eq!(operation(&repository), None);
@@ -45,6 +46,7 @@ fn a_repository_with_no_operation_reports_none() {
 
 #[test]
 fn a_merge_stopped_by_a_conflict_is_reported_as_a_merge() {
+    isolate!();
     let repository = diverged();
     stopped_by_a_conflict(&repository, &["merge", "--no-edit", "topic"]);
 
@@ -53,6 +55,7 @@ fn a_merge_stopped_by_a_conflict_is_reported_as_a_merge() {
 
 #[test]
 fn a_cherry_pick_stopped_by_a_conflict_is_reported_as_a_cherry_pick() {
+    isolate!();
     let repository = diverged();
     stopped_by_a_conflict(&repository, &["cherry-pick", "topic"]);
 
@@ -61,6 +64,7 @@ fn a_cherry_pick_stopped_by_a_conflict_is_reported_as_a_cherry_pick() {
 
 #[test]
 fn a_revert_stopped_by_a_conflict_is_reported_as_a_revert() {
+    isolate!();
     let repository = diverged();
     stopped_by_a_conflict(&repository, &["revert", "--no-edit", "topic"]);
 
@@ -69,6 +73,7 @@ fn a_revert_stopped_by_a_conflict_is_reported_as_a_revert() {
 
 #[test]
 fn a_rebase_stopped_by_a_conflict_is_reported_as_a_rebase() {
+    isolate!();
     let repository = diverged();
     repository.git_output(&["checkout", "-q", "topic"]);
     stopped_by_a_conflict(&repository, &["rebase", "main"]);
@@ -78,6 +83,7 @@ fn a_rebase_stopped_by_a_conflict_is_reported_as_a_rebase() {
 
 #[test]
 fn a_started_bisection_is_reported_as_a_bisect() {
+    isolate!();
     let repository = diverged();
     repository.git_output(&["bisect", "start"]);
 
@@ -86,6 +92,7 @@ fn a_started_bisection_is_reported_as_a_bisect() {
 
 #[test]
 fn a_stash_pop_stopped_by_a_conflict_leaves_unmerged_entries_without_a_merge_head() {
+    isolate!();
     let repository = TestRepository::new();
     repository.git_output(&["checkout", "-q", "-B", "main"]);
     commit(&repository, "file.txt", "base\n", "base");

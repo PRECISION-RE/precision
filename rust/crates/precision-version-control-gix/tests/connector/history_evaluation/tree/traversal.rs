@@ -8,6 +8,7 @@ use crate::common::TestRepository;
 
 #[test]
 fn historical_tree_streams_nested_files_in_git_order_with_exact_blob_identities() {
+    isolate!();
     let repository = TestRepository::new();
     let first = raw_object(&repository, "blob", b"sole historical claim\n");
     let second = raw_object(&repository, "blob", b"");
@@ -59,6 +60,7 @@ fn historical_tree_streams_nested_files_in_git_order_with_exact_blob_identities(
 
 #[test]
 fn a_deleted_historical_path_is_enumerated_after_head_index_and_disk_move() {
+    isolate!();
     let (repository, revision) = repository();
     let path = "precision/entities/runtime_image/000000000040/1000.jsonl";
     let expected_blob = repository.git_output(&["rev-parse", &format!("{revision}:{path}")]);
@@ -98,6 +100,7 @@ fn a_deleted_historical_path_is_enumerated_after_head_index_and_disk_move() {
 
 #[test]
 fn unrelated_changes_alter_the_commit_tree_but_preserve_project_tree_equality() {
+    isolate!();
     let (repository, revision) = repository();
     repository.write("outside.txt", "outside project");
     repository.git_output(&["add", "outside.txt"]);
@@ -125,6 +128,7 @@ fn unrelated_changes_alter_the_commit_tree_but_preserve_project_tree_equality() 
 
 #[test]
 fn an_absent_root_and_an_empty_root_have_distinct_identities_and_complete_walks() {
+    isolate!();
     let repository = TestRepository::new();
     let empty = tree(&repository, &[]);
     let absent = commit_tree(&repository, empty.as_str(), &[], "absent project");
@@ -146,6 +150,7 @@ fn an_absent_root_and_an_empty_root_have_distinct_identities_and_complete_walks(
 
 #[test]
 fn stopping_on_the_first_or_final_file_preserves_identity_and_reports_incomplete() {
+    isolate!();
     let repository = TestRepository::new();
     let blob = raw_object(&repository, "blob", b"body");
     let project = tree(

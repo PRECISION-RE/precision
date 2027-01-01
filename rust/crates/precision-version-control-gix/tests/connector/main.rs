@@ -3,6 +3,16 @@
 //!
 //! The modules are gated with `cfg(test)` so that the test-code allowances of the lint configuration cover them.
 
+/// Runs the rest of the test in a process of its own whose git configuration is empty: see [`isolation`].
+#[cfg(test)]
+macro_rules! isolate {
+    () => {
+        if crate::isolation::ran_elsewhere() {
+            return;
+        }
+    };
+}
+
 #[cfg(test)]
 mod checkpoints;
 #[cfg(test)]
@@ -16,6 +26,8 @@ mod cut_points;
 mod history_evaluation;
 #[cfg(test)]
 mod hooks;
+#[cfg(test)]
+mod isolation;
 #[cfg(test)]
 mod merge_driver_registration;
 #[cfg(test)]

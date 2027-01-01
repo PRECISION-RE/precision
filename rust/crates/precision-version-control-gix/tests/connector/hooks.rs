@@ -27,6 +27,7 @@ fn make_executable(_path: &Path) {}
 
 #[test]
 fn a_pre_commit_hook_that_fails_refuses_the_checkpoint_naming_the_hook_and_moves_nothing() {
+    isolate!();
     let repository = TestRepository::new();
     populate(&repository);
     install_hook(
@@ -56,6 +57,7 @@ fn a_pre_commit_hook_that_fails_refuses_the_checkpoint_naming_the_hook_and_moves
 
 #[test]
 fn the_work_the_hook_refused_stays_in_the_tree_and_a_later_checkpoint_succeeds() {
+    isolate!();
     let repository = TestRepository::new();
     populate(&repository);
     install_hook(&repository, "pre-commit", "#!/bin/sh\nexit 1\n");
@@ -73,6 +75,7 @@ fn the_work_the_hook_refused_stays_in_the_tree_and_a_later_checkpoint_succeeds()
 
 #[test]
 fn a_commit_msg_hook_sees_the_message_file_and_may_refuse() {
+    isolate!();
     let repository = TestRepository::new();
     populate(&repository);
     install_hook(
@@ -94,6 +97,7 @@ fn a_commit_msg_hook_sees_the_message_file_and_may_refuse() {
 
 #[test]
 fn a_post_commit_hook_runs_once_the_branch_has_moved() {
+    isolate!();
     let repository = TestRepository::new();
     populate(&repository);
     let marker = repository.directory.path().join("post-commit-ran");
@@ -114,6 +118,7 @@ fn a_post_commit_hook_runs_once_the_branch_has_moved() {
 
 #[test]
 fn a_repository_without_hooks_runs_none() {
+    isolate!();
     let repository = TestRepository::new();
     populate(&repository);
     repository.checkpoint(&repository.request());
@@ -122,6 +127,7 @@ fn a_repository_without_hooks_runs_none() {
 
 #[test]
 fn hooks_are_found_in_the_configured_hooks_directory() {
+    isolate!();
     let repository = TestRepository::new();
     populate(&repository);
     let directory = repository.root().join("custom-hooks");
