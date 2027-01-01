@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 use std::ops::ControlFlow;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use precision_attribution::{AttributionRecord, TrackedAttribution, TrackingLevel};
@@ -31,6 +32,8 @@ pub struct Operations<S: Store, V: VersionControl> {
     pub(super) parts: AnalysisParts,
     pub(super) host: PassHost,
     pub(super) locations: InputLocations,
+    /// Where the entry of the local state led when the operations were made, when it is a link.
+    pub(super) state_link: Option<PathBuf>,
     pub(super) images: Mutex<BTreeMap<InputIdentity, Arc<LoadedInput>>>,
     /// Stored reports decoded for the queries, reused while their stored bytes keep their identity.
     reports: Mutex<ReportCache<ReportKey, Arc<QueryReport>>>,
@@ -98,6 +101,7 @@ impl<S: Store, V: VersionControl> Operations<S, V> {
                 .clock(project.clock())
                 .build(),
             locations: InputLocations::new(state.join(INPUT_LOCATIONS_FILE_NAME)),
+            state_link: std::fs::read_link(&state).ok(),
             images: Mutex::new(BTreeMap::new()),
             reports: Mutex::default(),
             report_slots: ReportSlots::default(),

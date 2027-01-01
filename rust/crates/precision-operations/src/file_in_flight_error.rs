@@ -16,4 +16,13 @@ pub(crate) enum FileInFlightError {
         #[source]
         source: serde_json::Error,
     },
+    /// A link was put where the file is kept after the project was judged, so nothing is read or written there.
+    #[error(
+        "a link now stands at {path:?} or at its folder, which a pull can bring; run the command again in a new \
+         process, which judges it"
+    )]
+    Linked {
+        /// The in-flight file.
+        path: PathBuf,
+    },
 }

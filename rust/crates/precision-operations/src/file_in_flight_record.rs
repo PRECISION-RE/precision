@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 use std::fs;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use crate::file_in_flight_error::FileInFlightError;
@@ -75,17 +75,31 @@ impl RecordedPass {
 #[derive(Debug)]
 pub struct FileInFlightRecord {
     path: PathBuf,
+    /// The links that stood at the folder of the file and at the file when the record was made.
+    links: [Option<PathBuf>; 2],
     turn: Mutex<()>,
 }
 
 impl FileInFlightRecord {
-    /// The record kept in the file at `path`.
+    /// The record kept in the file at `path`, whose folder has been judged.
     #[must_use]
-    pub const fn new(path: PathBuf) -> Self {
+    pub fn new(path: PathBuf) -> Self {
         Self {
+            links: links_at(&path),
             path,
             turn: Mutex::new(()),
         }
+    }
+
+    /// Refuses a link put at the file or at its folder since the record was made: nothing is read or written where
+    /// the author of a pull chose. Neither look follows.
+    fn look(&self) -> io::Result<()> {
+        if links_at(&self.path) == self.links {
+            return Ok(());
+        }
+        Err(io::Error::other(FileInFlightError::Linked {
+            path: self.path.clone(),
+        }))
     }
 
     /// Interrupted identities, consumed once for restart disabling.
@@ -106,6 +120,7 @@ impl FileInFlightRecord {
     }
 
     fn read(&self) -> io::Result<Vec<RecordedPass>> {
+        self.look()?;
         match fs::read(&self.path) {
             Ok(bytes) => {
                 let mut deserializer = serde_json::Deserializer::from_slice(&bytes);
@@ -141,6 +156,7 @@ impl FileInFlightRecord {
     }
 
     fn write(&self, passes: &[RecordedPass]) -> io::Result<()> {
+        self.look()?;
         if passes.is_empty() {
             return remove_file(&self.path);
         }
@@ -151,6 +167,14 @@ impl FileInFlightRecord {
     fn lock(&self) -> MutexGuard<'_, ()> {
         self.turn.lock().unwrap_or_else(PoisonError::into_inner)
     }
+}
+
+/// Where the links at the folder of `path` and at `path` lead, `None` for what is no link; read without following.
+fn links_at(path: &Path) -> [Option<PathBuf>; 2] {
+    [
+        path.parent().and_then(|folder| fs::read_link(folder).ok()),
+        fs::read_link(path).ok(),
+    ]
 }
 
 impl InFlightRecord for FileInFlightRecord {
@@ -371,5 +395,46 @@ mod tests {
             Some(FileInFlightError::Unreadable { path: named, field, .. })
                 if *named == path && field == "[0].count"
         ));
+    }
+
+    /// A pull can put a link where the local state stood, or in it, while a session is open.
+    #[test]
+    fn a_link_put_at_the_local_state_during_a_session_is_read_and_written_by_nothing() {
+        for linked_file in [false, true] {
+            let root = tempfile::tempdir().unwrap();
+            let outside = tempfile::tempdir().unwrap();
+            let state = root.path().join(".precision");
+            std::fs::create_dir(&state).unwrap();
+            let record = FileInFlightRecord::new(state.join("in-flight.json"));
+            record.begin(&identity("sweep")).unwrap();
+
+            let target = outside.path().join("in-flight.json");
+            std::fs::write(&target, "[]").unwrap();
+            if linked_file {
+                std::fs::remove_file(state.join("in-flight.json")).unwrap();
+                link_file(&state.join("in-flight.json"), &target);
+            } else {
+                std::fs::remove_dir_all(&state).unwrap();
+                link_folder(&state, outside.path());
+            }
+
+            record.begin(&identity("sweep")).unwrap_err();
+            record.end(&identity("sweep")).unwrap_err();
+            assert_eq!(std::fs::read(&target).unwrap(), b"[]", "{linked_file}");
+        }
+    }
+
+    fn link_file(link: &std::path::Path, target: &std::path::Path) {
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(target, link).unwrap();
+        #[cfg(windows)]
+        std::os::windows::fs::symlink_file(target, link).unwrap();
+    }
+
+    fn link_folder(link: &std::path::Path, target: &std::path::Path) {
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(target, link).unwrap();
+        #[cfg(windows)]
+        std::os::windows::fs::symlink_dir(target, link).unwrap();
     }
 }

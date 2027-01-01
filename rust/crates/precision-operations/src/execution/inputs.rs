@@ -7,6 +7,7 @@ use precision_attribution::AttributionRecord;
 use precision_binary_model::InputIdentity;
 use precision_loader::{HostedInput, HostedLoadError};
 use precision_pass_host::{Deadline, Pass, PassContext, PassIdentity, PassTrigger};
+use precision_project::constants::LOCAL_STATE_DIRECTORY;
 use precision_resource_bounds::{BoundRole, ResourceBound, ResourceRunOwner};
 use precision_store::Store;
 use precision_version_control::VersionControl;
@@ -78,6 +79,8 @@ impl<S: Store, V: VersionControl> Operations<S, V> {
         if super::projection_entry::projection_entry()?.is_break() {
             return Ok(ControlFlow::Break(()));
         }
+        // Every pass starts here and records itself in the local state.
+        self.refuse_changed_state()?;
         if let Some(loaded) = self.images().get(&input) {
             return Ok(ControlFlow::Continue(Arc::clone(loaded)));
         }
@@ -91,6 +94,16 @@ impl<S: Store, V: VersionControl> Operations<S, V> {
         let loaded = Arc::new(loaded);
         self.images().insert(input, Arc::clone(&loaded));
         Ok(ControlFlow::Continue(loaded))
+    }
+
+    /// Asks the repositories again when the entry of the local state is no longer the one the opening saw: a pull can
+    /// put a link there while a session is open. The entry is looked at without following.
+    fn refuse_changed_state(&self) -> Result<(), OperationError> {
+        let state = self.project.root().join(LOCAL_STATE_DIRECTORY);
+        if std::fs::read_link(state).ok() != self.state_link {
+            self.project.refuse_received_state()?;
+        }
+        Ok(())
     }
 
     /// Reads and loads one file under a shared resource run and deadline.
